@@ -24,7 +24,8 @@ test("hidden files cannot be named", () => {
   for (const bad of [".obsidian/x.db", "a/../b.md", "a/.trash/b.md"]) assert.throws(() => cleanPath(bad));
 });
 test("judge allows exactly what the manifest says", () => {
-  for (const ok of [["query", "db", ["s", []]], ["run", "own", ["s", [1, null, "a", new Uint8Array(1)]]], ["write", "note", ["new", "old"]], ["set", "note", [{ a: 1 }]]]) judge(m, { op: ok[0], file: ok[1], args: ok[2] });
+  for (const ok of [["query", "db", ["s", []]], ["run", "own", ["s", [1, null, "a", new Uint8Array(1)]]], ["write", "note", ["new", "old"]], ["set", "note", [{ a: 1 }]]]) assert.equal(judge(m, { op: ok[0], file: ok[1], args: ok[2] }).op, ok[0]);
+  assert.deepEqual(judge(m, { op: "run", file: "own", args: ["s", [1], "extra"] }), { op: "run", file: "own", sql: "s", values: [1] });
   for (const bad of [["run", "db", ["s", []]], ["query", "other", ["s", []]], ["query", "toString", ["s", []]], ["constructor", "db", ["s", []]], ["write", "db", ["s", "s"]], ["query", "note", ["s", []]],
     ["query", "db", [1, []]], ["query", "db", ["s", [{}]]], ["query", "db", ["s"]], ["write", "note", ["new"]], ["set", "note", [[1]]], ["query", "db", null], [null, null, null]])
     assert.throws(() => judge(m, { op: bad[0], file: bad[1], args: bad[2] }), undefined, JSON.stringify(bad));

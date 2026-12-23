@@ -1,4 +1,5 @@
 // The note format and the permission check. Text only: nothing here touches Obsidian or a file.
+import type { SqlValue } from "sql.js";
 
 export type Access = "read" | "write";
 export type FileRule = { type: "sqlite" | "md"; access: Access; create?: string };
@@ -32,10 +33,10 @@ function onlyKeys(where: string, value: object, allowed: string[]) {
 }
 
 export function readManifest(text: string): Manifest {
-  let raw;
-  try { raw = JSON.parse(text); } catch (e) { throw new Error(`Manifest: ${(e as Error).message}`); }
+  let raw: Partial<Manifest> | null;
+  try { raw = JSON.parse(text) as Partial<Manifest> | null; } catch (e) { throw new Error(`Manifest: ${(e as Error).message}`); }
   onlyKeys("Manifest", raw ?? {}, ["files", "options"]);
-  const { files = {}, options = {} } = raw as Manifest;
+  const { files = {}, options = {} } = raw ?? {};
   for (const [name, rule] of Object.entries(files)) {
     const where = `files.${name}`;
     if (RESERVED.includes(name)) throw new Error(`${where}: this name is taken`);
@@ -69,7 +70,8 @@ export function bind(m: Manifest, given: Record<string, unknown>) {
   for (const [name, declared] of Object.entries(m.options)) {
     const type = declared.replace("?", ""), value = given[name] ?? undefined;
     if (value === undefined) { if (declared.endsWith("?")) continue; throw new Error(`${name}: missing (${type})`); }
-    if (type === "text" ? typeof value === "object" : typeof value !== type) throw new Error(`${name}: must be ${type}`);
+    const plain = typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+    if (!plain || (type !== "text" && typeof value !== type)) throw new Error(`${name}: must be ${type}`);
     options[name] = type === "text" ? String(value) : value;
   }
   return { paths, options };
@@ -82,20 +84,29 @@ export function cleanPath(path: string) {
   return clean;
 }
 
+export type Request =
+  | { op: "query"; file: string; sql: string; values: SqlValue[] }
+  | { op: "run"; file: string; sql: string; values: SqlValue[] }
+  | { op: "write"; file: string; text: string; seen: string }
+  | { op: "set"; file: string; props: Record<string, unknown> };
+
 const NEEDS: Record<FileRule["type"], Record<string, Access>> = { sqlite: { query: "read", run: "write" }, md: { set: "write", write: "write" } };
 const LONGEST = 10_000_000;
-const text = (v: unknown): v is string => typeof v === "string" && v.length <= LONGEST;
-const value = (v: unknown) => v === null || typeof v === "number" || typeof v === "boolean" || text(v) || (v instanceof Uint8Array && v.length <= LONGEST);
+const isText = (v: unknown): v is string => typeof v === "string" && v.length <= LONGEST;
+const isValue = (v: unknown): v is SqlValue => v === null || typeof v === "number" || typeof v === "boolean" || isText(v) || (v instanceof Uint8Array && v.length <= LONGEST);
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** Every request from a sandbox passes here. It throws unless the manifest allows exactly this. */
-export function judge(m: Manifest, request: { op?: unknown; file?: unknown; args?: unknown }) {
-  const { op, file, args } = request;
-  const rule = typeof file === "string" && Object.hasOwn(m.files, file) ? m.files[file] : null;
-  if (!rule) throw new Error(`"${String(file)}" is not in the manifest`);
-  const needs = typeof op === "string" && Object.hasOwn(NEEDS[rule.type], op) ? NEEDS[rule.type][op] : null;
-  if (!needs) throw new Error(`"${String(op)}" is not something a ${rule.type} file can do`);
+/** Every request from a sandbox passes here. It throws unless the manifest allows exactly this, and only what it returns is carried out. */
+export function judge(m: Manifest, asked: { op?: unknown; file?: unknown; args?: unknown }): Request {
+  const op = typeof asked.op === "string" ? asked.op : "", file = typeof asked.file === "string" ? asked.file : "";
+  const rule = Object.hasOwn(m.files, file) ? m.files[file] : null;
+  if (!rule) throw new Error(`"${file}" is not in the manifest`);
+  const needs = Object.hasOwn(NEEDS[rule.type], op) ? NEEDS[rule.type][op] : null;
+  if (!needs) throw new Error(`"${op}" is not something a ${rule.type} file can do`);
   if (needs === "write" && rule.access !== "write") throw new Error(`${file} is read-only`);
-  const [a, b] = Array.isArray(args) ? args : [];
-  const fits = rule.type === "sqlite" ? text(a) && Array.isArray(b) && b.every(value) : op === "write" ? text(a) && text(b) : !!a && typeof a === "object" && !Array.isArray(a);
-  if (!fits) throw new Error(`${op}: wrong arguments`);
+  const [a, b] = Array.isArray(asked.args) ? (asked.args as unknown[]) : [];
+  if ((op === "query" || op === "run") && isText(a) && Array.isArray(b) && b.every(isValue)) return { op, file, sql: a, values: b };
+  if (op === "write" && isText(a) && isText(b)) return { op, file, text: a, seen: b };
+  if (op === "set" && isObject(a)) return { op, file, props: a };
+  throw new Error(`${op}: wrong arguments`);
 }

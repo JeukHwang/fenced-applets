@@ -23,6 +23,7 @@ window.fake = (files, code) => {
     loadLocalStorage: (k) => (store[k] ? JSON.parse(store[k]) : null), saveLocalStorage: (k, v) => { store[k] = JSON.stringify(v); },
   };
   Object.assign(HTMLElement.prototype, { empty() { this.replaceChildren(); }, createEl(tag, o = {}) { const e = document.createElement(tag); if (o.text) e.textContent = o.text; if (o.cls) e.className = o.cls; this.append(e); return e; } });
+  window.createEl = (tag, o = {}) => document.createElement("div").createEl(tag, o);
   class Component { undo = []; register(fn) { this.undo.push(fn); } registerEvent(l) { this.undo.push(() => app.vault.offref(l)); } unload() { this.undo.splice(0).forEach((f) => f()); this.onunload?.(); } }
   class MarkdownRenderChild extends Component { constructor(el) { super(); this.containerEl = el; } }
   class Plugin extends Component { constructor() { super(); this.app = app; this.manifest = { id: "fenced-applets" }; } registerMarkdownCodeBlockProcessor(name, fn) { this.fence = name; this.block = fn; } addSettingTab(t) { this.tab = t; } }

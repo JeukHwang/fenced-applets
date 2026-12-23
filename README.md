@@ -83,7 +83,7 @@ Put `main.js`, `manifest.json` and `styles.css` in `<vault>/.obsidian/plugins/fe
 
 ## Develop
 
-`npm install`, then `npm run check`, `npm run build` and `npm test` (once: `npx playwright install chromium`). `main.js` is committed, so build before a commit.
+`npm install`, then `npm run check`, `npm run lint`, `npm run build` and `npm test` (once: `npx playwright install chromium`). `main.js` is committed, so build before a commit. The lint has two known errors, both for the one `new Function` in `src/frame.tsx`: running the code of a note is what this plugin is for, and it happens only inside the sandbox.
 
 | File | Does |
 |---|---|

@@ -24,8 +24,7 @@ async function make() {
 }
 
 export async function sandbox() {
-  const box = document.createElement("iframe");
-  box.className = "fenced-applet-frame";
+  const box = createEl("iframe", { cls: "fenced-applet-frame" });
   box.setAttribute("sandbox", SANDBOX);
   box.srcdoc = await (page ??= make());
   return box;

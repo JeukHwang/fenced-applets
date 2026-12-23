@@ -40,9 +40,10 @@ export class AppletView extends MarkdownRenderChild {
   async draw() {
     const mine = ++this.turn, { approvals } = this.plugin;
     try {
-      const { component: name, ...given } = parseYaml(this.text) ?? {};
-      if (!name) throw new Error("Write component: and the name of a note");
-      const component = await compile(this.app, String(name), (this.used = new Set())), { paths, options } = bind(component.manifest, given);
+      const { component: named, ...given } = (parseYaml(this.text) ?? {}) as Record<string, unknown>;
+      const name = typeof named === "number" ? String(named) : named;
+      if (typeof name !== "string" || !name) throw new Error("Write component: and the name of a note");
+      const component = await compile(this.app, name, (this.used = new Set())), { paths, options } = bind(component.manifest, given);
       const bound = { component, paths, options, key: await keyOf(component, paths, options) };
       if (mine !== this.turn) return;
       this.failed = false;
@@ -73,7 +74,7 @@ export class AppletView extends MarkdownRenderChild {
   }
 
   private look(variables: string[]): Look {
-    const s = getComputedStyle(this.containerEl), dark = document.body.classList.contains("theme-dark");
+    const s = getComputedStyle(this.containerEl), dark = this.containerEl.ownerDocument.body.classList.contains("theme-dark");
     const values = variables.map((v) => [v, s.getPropertyValue(v)]).filter(([, value]) => value).map(([v, value]) => `${v}:${value}`).join(";");
     return { dark, vars: `#root{color-scheme:${dark ? "dark" : "light"}}:root{${values}}body{font:${s.fontSize}/${s.lineHeight} ${s.fontFamily};color:${s.color}}` };
   }
@@ -83,7 +84,10 @@ export class AppletView extends MarkdownRenderChild {
     const close = () => undo.splice(0).forEach((f) => f());
     try {
       for (const name of names) await prepareFile(app, sql, paths[name], files[name]);
-      const readNotes = async (): Promise<Record<string, NoteFile>> => Object.fromEntries(await Promise.all(names.filter((n) => files[n].type === "md").map(async (n) => [n, await readMarkdown(app, paths[n])])));
+      const mds = names.filter((n) => files[n].type === "md"), readNotes = async () => {
+        const read = await Promise.all(mds.map(async (n): Promise<[string, NoteFile]> => [n, await readMarkdown(app, paths[n])]));
+        return Object.fromEntries(read);
+      };
       const notes = await readNotes(), box = await sandbox();
       if (mine !== this.turn) return close();
       this.clear();
@@ -97,9 +101,11 @@ export class AppletView extends MarkdownRenderChild {
       const answer = async ({ id, op, file, args }: ToHost & { is: "ask" }) => {
         try {
           if (++waiting > MOST_WAITING) throw new Error("Too many requests at once");
-          judge(c.manifest, { op, file, args });
-          const path = paths[file], [a, b] = args as [any, any];
-          const value = op === "query" ? await query(app, sql, path, a, b) : op === "run" ? await run(app, sql, copies, path, a, b) : op === "write" ? await writeMarkdown(app, path, a, b) : await setProperties(app, path, a);
+          const r = judge(c.manifest, { op, file, args }), path = paths[r.file];
+          const value = r.op === "query" ? await query(app, sql, path, r.sql, r.values)
+            : r.op === "run" ? await run(app, sql, copies, path, r.sql, r.values)
+            : r.op === "write" ? await writeMarkdown(app, path, r.text, r.seen)
+            : await setProperties(app, path, r.props);
           tell({ id, value });
         } catch (e) { tell({ id, error: (e as Error).message }); } finally { waiting--; }
       };

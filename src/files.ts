@@ -56,7 +56,7 @@ async function readDatabase(app: App, file: TFile) {
   }
   return new Uint8Array(await app.vault.readBinary(file));
 }
-const buffer = (bytes: Uint8Array) => bytes.slice().buffer as ArrayBuffer;
+const buffer = (bytes: Uint8Array) => bytes.slice().buffer;
 
 export const query = async (app: App, sql: Sql, path: string, text: string, args: Job["args"]) =>
   (await sql.do({ bytes: await readDatabase(app, need(app, path)), sql: text, args, write: false })).rows;
@@ -90,7 +90,8 @@ export async function prepareFile(app: App, sql: Sql, path: string, rule: FileRu
 const split = (note: string) => { const top = FRONTMATTER.exec(note)?.[0] ?? ""; return { top, body: note.slice(top.length) }; };
 export async function readMarkdown(app: App, path: string) {
   const note = await app.vault.cachedRead(need(app, path));
-  return { text: split(note).body, properties: parseYaml(FRONTMATTER.exec(note)?.[1] ?? "") ?? {} };
+  const properties = parseYaml(FRONTMATTER.exec(note)?.[1] ?? "") as Record<string, unknown> | null;
+  return { text: split(note).body, properties: properties ?? {} };
 }
 /** Replace the body and keep the properties. `seen` is the body the applet was looking at: if it is not that any more, nothing is written. */
 export const writeMarkdown = (app: App, path: string, text: string, seen: string) => app.vault.process(need(app, path), (note) => {
@@ -99,7 +100,7 @@ export const writeMarkdown = (app: App, path: string, text: string, seen: string
   return top + text;
 }).then(() => {});
 export const setProperties = (app: App, path: string, props: Record<string, unknown>) =>
-  app.fileManager.processFrontMatter(need(app, path), (now) => { for (const [k, v] of Object.entries(props)) if (v === null) delete now[k]; else now[k] = v; });
+  app.fileManager.processFrontMatter(need(app, path), (now: Record<string, unknown>) => { for (const [k, v] of Object.entries(props)) if (v === null) delete now[k]; else now[k] = v; });
 
 /** Copies of a database from before an applet changed it: the first change in each hour, the last five. Notes have Obsidian's File recovery. */
 export class Copies {

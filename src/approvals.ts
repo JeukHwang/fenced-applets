@@ -19,7 +19,7 @@ export class Approvals {
   private saved: Saved;
   private frozen: Set<string>;
   constructor(private app: App) {
-    this.saved = { approved: {}, unfinished: [], ...app.loadLocalStorage(KEY) };
+    this.saved = { approved: {}, unfinished: [], ...(app.loadLocalStorage(KEY) as Partial<Saved> | null) };
     this.frozen = new Set(this.saved.unfinished);
   }
   private save() { this.app.saveLocalStorage(KEY, this.saved); }
