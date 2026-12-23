@@ -135,7 +135,7 @@ await step("SQL: writes, copies, undo, half-done scripts", async () => {
   await go("INSERT INTO t VALUES (3)", /saved|-/); await until("inserted", async () => ask(await o.bytes("shop.sqlite"), "SELECT count(*) FROM t")[0][0] === 3);
   await go("DELETE FROM t; SELECT nonsense", /no such column/); assert.equal(ask(await o.bytes("shop.sqlite"), "SELECT count(*) FROM t")[0][0], 3);
   await go("DELETE FROM t", /./); await until("deleted", async () => ask(await o.bytes("shop.sqlite"), "SELECT count(*) FROM t")[0][0] === 0);
-  const tab = await o.p.evaluateHandle(() => { const t = window.o.plugin().tab; document.body.append(t.containerEl); t.display(); return t.containerEl; });
+  const tab = await o.p.evaluateHandle(() => { const t = window.o.plugin().tab; document.body.append(t.containerEl); return t.containerEl; });
   await o.p.waitForTimeout(200);
   const copies = () => tab.evaluate((e) => [...e.querySelectorAll("div")].filter((d) => /Restore/.test(d.textContent) && /shop\.sqlite/.test(d.textContent)).length);
   assert.equal(await copies(), 1);  // one an hour, from before the first change
@@ -161,7 +161,7 @@ await step("Markdown: write, properties, and no overwriting of a newer text", as
   await o.p.evaluate(() => { const f = [...window.o.disk.values()].find((x) => x.path === "plan.md"); f.data = f.data.replace("two", "mine"); });  // changed without a notice
   await o.frame("d").getByText("write").click(); await o.frame("d").getByText(/changed by something else/).waitFor(); assert.match(await o.p.evaluate(() => window.o.read("plan.md")), /mine$/);
 });
-await step("revoke", async () => { await o.p.evaluate(() => { const { approvals } = window.o.plugin(); for (const [k] of approvals.list()) { approvals.revoke(k); window.o.plugin().redraw(k); } }); await o.p.waitForTimeout(300); assert.match(await o.say("b"), /^Allow Bars\.md/); });
+await step("revoke", async () => { await o.p.evaluate(() => { const { approvals } = window.o.plugin(); for (const [k] of approvals.list()) { approvals.revoke(k); window.o.plugin().redraw(k); } }); await o.p.waitForTimeout(300); assert.match(await o.p.evaluate(() => window.o.plugin().tab.containerEl.textContent), /^Allowed on this deviceNothing yet/); assert.match(await o.say("b"), /^Allow Bars\.md/); });
 await step("odd code", async () => {
   await o.allow("d", "component: Crlf"); await o.frame("d").getByText("a b </script> <!--").waitFor();
   await o.show("d", "component: Broken"); await o.p.waitForTimeout(300); if (await o.p.locator("#d > button").count()) await o.p.locator("#d > button").click(); await o.p.waitForTimeout(500);

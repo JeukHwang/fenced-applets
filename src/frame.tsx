@@ -9,7 +9,7 @@ export type NoteFile = { text: string; properties: Record<string, unknown> };
 export type ToFrame = { id: number; value?: unknown; error?: string } | { look: Look } | { notes: Record<string, NoteFile> };
 export type ToHost = { is: "ready" } | { is: "drawn" } | { is: "height"; height: number } | { is: "ask"; id: number; op: string; file: string; args: unknown[] };
 
-const root = document.getElementById("root")!;
+const root = window.document.getElementById("root")!;
 const Problem = ({ error }: { error: unknown }) => <p className="applet-error">{(error as Error)?.message ?? String(error)}</p>;
 class Catch extends React.Component<{ children: React.ReactNode }, { error: unknown }> {
   state = { error: null as unknown };
@@ -20,7 +20,7 @@ class Catch extends React.Component<{ children: React.ReactNode }, { error: unkn
 function style(text: string) {
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(text);
-  document.adoptedStyleSheets.push(sheet);
+  window.document.adoptedStyleSheets.push(sheet);
   return sheet;
 }
 type Params = Record<string, unknown>;
@@ -38,7 +38,7 @@ function start(data: Start, port: MessagePort) {
 
   const vars = style(data.look.vars);
   style(data.css);
-  const wear = (look: Look) => { vars.replaceSync(look.vars); document.body.className = look.dark ? "theme-dark" : "theme-light"; };
+  const wear = (look: Look) => { vars.replaceSync(look.vars); window.document.body.className = look.dark ? "theme-dark" : "theme-light"; };
   wear(data.look);
 
   const loaded = new Map<string, Module>(), given: Record<string, unknown> = { react: React, "react/jsx-runtime": jsx };

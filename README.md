@@ -79,7 +79,7 @@ Internet access, npm packages, folders of files, access to Obsidian or to other 
 
 ## Install
 
-Put `main.js`, `manifest.json` and `styles.css` in `<vault>/.obsidian/plugins/fenced-applets/`, restart Obsidian, and turn on **Fenced Applets** in Settings → Community plugins.
+Needs Obsidian 1.13 or later. Put `main.js`, `manifest.json` and `styles.css` in `<vault>/.obsidian/plugins/fenced-applets/`, restart Obsidian, and turn on **Fenced Applets** in Settings → Community plugins.
 
 ## Develop
 

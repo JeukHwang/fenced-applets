@@ -26,8 +26,11 @@ window.fake = (files, code) => {
   window.createEl = (tag, o = {}) => document.createElement("div").createEl(tag, o);
   class Component { undo = []; register(fn) { this.undo.push(fn); } registerEvent(l) { this.undo.push(() => app.vault.offref(l)); } unload() { this.undo.splice(0).forEach((f) => f()); this.onunload?.(); } }
   class MarkdownRenderChild extends Component { constructor(el) { super(); this.containerEl = el; } }
-  class Plugin extends Component { constructor() { super(); this.app = app; this.manifest = { id: "fenced-applets" }; } registerMarkdownCodeBlockProcessor(name, fn) { this.fence = name; this.block = fn; } addSettingTab(t) { this.tab = t; } }
-  class PluginSettingTab { constructor() { this.containerEl = document.createElement("div"); } }
+  class Plugin extends Component { constructor() { super(); this.app = app; this.manifest = { id: "fenced-applets" }; } registerMarkdownCodeBlockProcessor(name, fn) { this.fence = name; this.block = fn; } addSettingTab(t) { this.tab = t; t.update(); } }
+  class PluginSettingTab {  // like Obsidian 1.13: the definitions are read again only on update()
+    constructor() { this.containerEl = document.createElement("div"); }
+    update() { this.containerEl.replaceChildren(); for (const g of this.getSettingDefinitions()) { this.containerEl.createEl("h3", { text: g.heading }); if (!g.items.length) this.containerEl.createEl("p", { text: g.emptyState }); for (const i of g.items) i.render(new Setting(this.containerEl).setName(i.name).setDesc(i.desc)); } }
+  }
   class Setting {
     constructor(el) { this.el = el.createEl("div"); } setName(t) { this.el.createEl("b", { text: t }); return this; } setDesc(t) { this.el.createEl("span", { text: " " + t }); return this; } setHeading() { return this; }
     addButton(fn) { const b = this.el.createEl("button"), api = { setButtonText: (t) => ((b.textContent = t), api), onClick: (f) => ((b.onclick = f), api) }; fn(api); return this; }

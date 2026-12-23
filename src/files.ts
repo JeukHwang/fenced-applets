@@ -102,10 +102,12 @@ export const writeMarkdown = (app: App, path: string, text: string, seen: string
 export const setProperties = (app: App, path: string, props: Record<string, unknown>) =>
   app.fileManager.processFrontMatter(need(app, path), (now: Record<string, unknown>) => { for (const [k, v] of Object.entries(props)) if (v === null) delete now[k]; else now[k] = v; });
 
+export type Copy = { path: string; at: string; file: string };
 /** Copies of a database from before an applet changed it: the first change in each hour, the last five. Notes have Obsidian's File recovery. */
 export class Copies {
-  constructor(private app: App, private root: string) {}
-  async list(path?: string): Promise<{ path: string; at: string; file: string }[]> {
+  constructor(private app: App, private root: string, private onChange: (all: Copy[]) => void) {}
+  async changed() { this.onChange(await this.list()); }
+  async list(path?: string): Promise<Copy[]> {
     const { adapter } = this.app.vault, found: string[] = [];
     const walk = async (dir: string) => { if (!(await adapter.exists(dir))) return; const { files, folders } = await adapter.list(dir); found.push(...files); for (const f of folders) await walk(f); };
     await walk(path ? `${this.root}/${path}` : this.root);
@@ -117,9 +119,10 @@ export class Copies {
     await adapter.mkdir(`${this.root}/${path}`);
     await adapter.writeBinary(`${this.root}/${path}/${new Date().toISOString().replace(/:/g, "-")}`, buffer(bytes));
     for (const extra of old.slice(COPIES - 1)) await adapter.remove(extra.file);
+    await this.changed();
   }
   /** Put a copy back. What is there now is copied first, so this can be undone as well. */
-  restore = (path: string, copy: string) => inLine(async () => {
+  restore = ({ path, file: copy }: Copy) => inLine(async () => {
     const { vault } = this.app, bytes = await vault.adapter.readBinary(copy), file = find(this.app, path);
     if (!file) return void (await vault.createBinary(cleanPath(path), bytes));
     await this.keep(path, await readDatabase(this.app, file), true);

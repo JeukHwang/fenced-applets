@@ -18,7 +18,7 @@ export async function keyOf(c: Component, paths: Record<string, string>, options
 export class Approvals {
   private saved: Saved;
   private frozen: Set<string>;
-  constructor(private app: App) {
+  constructor(private app: App, private onChange: () => void) {
     this.saved = { approved: {}, unfinished: [], ...(app.loadLocalStorage(KEY) as Partial<Saved> | null) };
     this.frozen = new Set(this.saved.unfinished);
   }
@@ -31,8 +31,9 @@ export class Approvals {
     for (const [k, a] of this.list()) if (use(a) === use(approval)) delete this.saved.approved[k];
     this.saved.approved[key] = approval;
     this.save();
+    this.onChange();
   }
-  revoke(key: string) { delete this.saved.approved[key]; this.save(); }
+  revoke(key: string) { delete this.saved.approved[key]; this.save(); this.onChange(); }
   /** Marked before an applet starts and cleared once it has drawn. A mark left from the last run of Obsidian means that the applet froze it. */
   froze = (key: string) => this.frozen.has(key);
   starting(key: string) { this.saved.unfinished = [...new Set([...this.saved.unfinished, key])]; this.save(); }
