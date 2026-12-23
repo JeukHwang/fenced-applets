@@ -1,0 +1,33 @@
+# Security
+
+## What is trusted
+
+You trust this plugin: Obsidian gives every plugin full access. You do not have to trust an applet. The plugin treats all of an applet's note as hostile, including the function under `# Manifest`, which runs inside the sandbox like the rest of the code.
+
+## How it holds
+
+1. **A closed page.** An applet runs in a sandboxed frame inside another sandboxed frame, without `allow-same-origin`. It has no access to Obsidian, Node, storage or other frames.
+2. **A strict page policy.** `default-src 'none'`. If the applet sends its own frame to another address, the outer frame's policy refuses it. Only this plugin's two scripts may start a page, by hash, so a frame that the applet adds can run no code of its own.
+3. **No WebRTC.** The page policy does not cover it, so it is removed before any applet code runs. Because of the hash rule, a new frame does not bring it back.
+4. **One door.** The applet has no file handle. It sends requests over a private channel, and `judge()` in `src/note.ts` checks each one against the manifest.
+5. **Read-only twice.** A query runs on a copy in a worker, with `query_only` on, and the copy is thrown away. `ATTACH` and `VACUUM INTO` reach only that worker's memory.
+6. **A yes is exact.** It covers this code, this manifest, these files, and for an applet that can write, these options. It is kept in this device's local storage, so it does not arrive with a synced vault. The note can only ask. Revoke it in the settings.
+
+`allow-forms` is on because React's `onSubmit` needs it. `form-action 'none'` stops real submits.
+
+`test/browser.mjs` runs an applet that tries all of this in Chromium, with local listeners that would see a leak.
+
+## What it does not stop
+
+- **Damage to a file you let it change.** Copies are kept for databases, not for notes.
+- **Code in a note it may write.** If another plugin runs code from notes (Dataview JS, Templater), an applet that can write a note can leave code there for it. Give write access to a note only to an applet you would trust with that.
+- **An endless loop.** It freezes Obsidian. SQL is the exception: it is stopped after 10 seconds.
+- **Fooling you.** An applet can draw anything inside its own box. Never type a password into one.
+- **Host names, maybe.** Browsers may look up or connect to a host named in a `preconnect` or `dns-prefetch` link without asking the page policy. The test could not tell whether that happens here.
+- **Bugs in Chromium's sandbox.** Keep Obsidian up to date.
+
+These checks ran in Chromium with a stand-in for Obsidian, not in Obsidian's own Electron or on a phone.
+
+## Report a problem
+
+Open an issue that says there is one, without the details, and ask for a private way to send them.

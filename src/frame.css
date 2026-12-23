@@ -1,0 +1,12 @@
+html, body { margin: 0; background: transparent; overflow-x: hidden; }
+#root { display: flow-root; padding: 1px; }
+* { box-sizing: border-box; }
+button, input, select, textarea { font: inherit; font-size: .9em; color: inherit; border: 1px solid var(--background-modifier-border); border-radius: var(--input-radius, 5px); padding: .3em .7em; background: var(--background-modifier-form-field); }
+button { background: var(--interactive-normal); cursor: pointer; }
+button:hover { background: var(--interactive-hover); }
+button.mod-cta { background: var(--interactive-accent); color: var(--text-on-accent); border-color: transparent; }
+input[type=checkbox] { accent-color: var(--interactive-accent); }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: .3em .6em; border: 1px solid var(--background-modifier-border); }
+small { color: var(--text-muted); }
+.applet-error { color: var(--text-error); }
