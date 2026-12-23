@@ -7,8 +7,8 @@ You trust this plugin: Obsidian gives every plugin full access. You do not have 
 ## How it holds
 
 1. **A closed page.** An applet runs in a sandboxed frame inside another sandboxed frame, without `allow-same-origin`. It has no access to Obsidian, Node, storage or other frames.
-2. **A strict page policy.** `default-src 'none'`. If the applet sends its own frame to another address, the outer frame's policy refuses it. Only this plugin's two scripts may start a page, by hash, so a frame that the applet adds can run no code of its own.
-3. **No WebRTC.** The page policy does not cover it, so it is removed before any applet code runs. Because of the hash rule, a new frame does not bring it back.
+2. **A strict page policy.** `default-src 'none'`. If the applet sends its own frame to another address, the outer frame's policy refuses it. Only the exact scripts of this page may run, by hash: this plugin's and the code you allowed. There is no `eval`, and nothing the applet makes up later can run.
+3. **No WebRTC.** The page policy does not cover it, so every allowed script removes it first. Because of the hash rule, a new frame does not bring it back.
 4. **One door.** The applet has no file handle. It sends requests over a private channel, and `judge()` in `src/note.ts` checks each one against the manifest.
 5. **Read-only twice.** A query runs on a copy in a worker, with `query_only` on, and the copy is thrown away. `ATTACH` and `VACUUM INTO` reach only that worker's memory.
 6. **A yes is exact.** It covers this code, this manifest, these files, and for an applet that can write, these options. It is kept in this device's local storage, so it does not arrive with a synced vault. The note can only ask. Revoke it in the settings.

@@ -88,14 +88,14 @@ export class AppletView extends MarkdownRenderChild {
         const read = await Promise.all(mds.map(async (n): Promise<[string, NoteFile]> => [n, await readMarkdown(app, paths[n])]));
         return Object.fromEntries(read);
       };
-      const notes = await readNotes(), box = await sandbox();
+      const notes = await readNotes(), box = await sandbox(c.modules);
       if (mine !== this.turn) return close();
       this.clear();
       this.close = close;
 
       const { port1: port, port2 } = new MessageChannel(), tell = (m: ToFrame) => port.postMessage(m);
       const variables = variablesIn(c.css + Object.values(c.modules).map((m) => m.code).join());
-      const first: Start = { modules: c.modules, entry: c.path, prepare: c.prepare, sqlite: names.filter((n) => files[n].type === "sqlite"), notes, options, css: c.css, look: this.look(variables) };
+      const first: Start = { needs: Object.fromEntries(Object.entries(c.modules).map(([name, m]) => [name, m.needs])), entry: c.path, prepare: c.prepare, sqlite: names.filter((n) => files[n].type === "sqlite"), notes, options, css: c.css, look: this.look(variables) };
 
       let waiting = 0;
       const answer = async ({ id, op, file, args }: ToHost & { is: "ask" }) => {

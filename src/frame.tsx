@@ -2,13 +2,9 @@
 import * as React from "react";
 import * as jsx from "react/jsx-runtime";
 import { createRoot } from "react-dom/client";
-import type { Modules } from "./compile.ts";
-
-// The page policy does not cover WebRTC, and it can send data out. Remove it before any applet code runs.
-for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) Reflect.deleteProperty(window, name);
 
 export type Look = { vars: string; dark: boolean };
-export type Start = { modules: Modules; entry: string; prepare: string | null; sqlite: string[]; notes: Record<string, NoteFile>; options: Record<string, unknown>; css: string; look: Look };
+export type Start = { needs: Record<string, Record<string, string>>; entry: string; prepare: string | null; sqlite: string[]; notes: Record<string, NoteFile>; options: Record<string, unknown>; css: string; look: Look };
 export type NoteFile = { text: string; properties: Record<string, unknown> };
 export type ToFrame = { id: number; value?: unknown; error?: string } | { look: Look } | { notes: Record<string, NoteFile> };
 export type ToHost = { is: "ready" } | { is: "drawn" } | { is: "height"; height: number } | { is: "ask"; id: number; op: string; file: string; args: unknown[] };
@@ -30,6 +26,10 @@ function style(text: string) {
 type Params = Record<string, unknown>;
 type Module = { exports: Record<string, unknown> };
 type Run = (require: (name: string) => unknown, module: Module, exports: Module["exports"]) => void;
+declare global { interface Window { applet?: Record<string, Run> } }  // the applet's code: sandbox.ts puts it in the page as a script
+
+let broken = "The code did not load";
+window.addEventListener("error", (e) => { if (!window.applet) broken = e.message; });
 
 function start(data: Start, port: MessagePort) {
   const tell = (m: ToHost) => port.postMessage(m), app = createRoot(root), waiting = new Map<number, { yes(v: unknown): void; no(e: Error): void }>();
@@ -45,16 +45,15 @@ function start(data: Start, port: MessagePort) {
   function load(name: string): Module["exports"] {
     const before = loaded.get(name);
     if (before) return before.exports;
-    const { code, needs } = data.modules[name], module: Module = { exports: {} };
+    const needs = data.needs[name], module: Module = { exports: {} };
     loaded.set(name, module);
     const require = (x: string) => {
       if (Object.hasOwn(needs, x)) return load(needs[x]);
       if (Object.hasOwn(given, x)) return given[x];
       throw new Error(`Cannot import "${x}". Only react and ./other-components are here`);
     };
-    // The one place where a note's code runs: inside the sandbox, never in Obsidian's own page.
-    const run = new Function("require", "module", "exports", code) as Run;
-    run(require, module, module.exports);
+    if (!window.applet) throw new Error(broken);
+    window.applet[name](require, module, module.exports);
     return module.exports;
   }
 
