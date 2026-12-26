@@ -150,6 +150,7 @@ test("updates: another program changes the file, and the block follows", async (
 });
 test("settings: a Reload button for all files, and for one", async () => {
   const f = await live(), bar = boxes().first().locator(".fenced-applet-changed"), auto = (tab) => row(tab, "Update applets by themselves").locator(".checkbox-container");
+  await named(f, "one");  // before updates are turned off, or the block keeps what the test before left
   await settings((tab) => auto(tab).click()); change("data/live.sqlite", "UPDATE contact SET name = 'two'"); await bar.getByText("data/live.sqlite changed.").waitFor(); await named(f, "one"); await bar.getByText("Reload").click(); await named(f, "two"); assert.equal(await bar.count(), 0);
   await settings((tab) => row(tab, "data/live.sqlite").locator("select").first().selectOption("auto")); change("data/live.sqlite", "UPDATE contact SET name = 'three'"); await named(f, "three");
   await settings(async (tab) => { await auto(tab).click(); await row(tab, "data/live.sqlite").locator("select").first().selectOption("default"); });
