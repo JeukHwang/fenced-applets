@@ -2,14 +2,14 @@
 import { MarkdownRenderChild, parseYaml } from "obsidian";
 import { keyOf } from "./approvals.ts";
 import { compile, type Component } from "./compile.ts";
-import { find, prepareFile, query, readMarkdown, run, setProperties, Sql, writeMarkdown } from "./files.ts";
+import { find, openElsewhere, prepareFile, query, readMarkdown, run, setProperties, Sql, writeMarkdown } from "./files.ts";
 import type { Look, NoteFile, Start, ToFrame, ToHost } from "./frame.tsx";
 import type FencedApplets from "./main.ts";
 import { bind, judge } from "./note.ts";
 import { sandbox, variablesIn } from "./sandbox.ts";
 
 type Bound = { component: Component; paths: Record<string, string>; options: Record<string, unknown>; key: string };
-const MOST_WAITING = 200, TALLEST = 20_000;
+const MOST_WAITING = 200, TALLEST = 20_000, CHECK_MS = 3000;
 
 function later(ms: number, job: () => unknown) {
   let timer = 0;
@@ -20,6 +20,8 @@ export class AppletView extends MarkdownRenderChild {
   private turn = 0;
   private close = () => {};
   private failed = false;
+  /** Look again at whether to update, after the settings changed. */
+  recheck = () => {};
   /** What this block would run, whether it is running or still asking. */
   key = "";
   private used = new Set<string>();
@@ -27,14 +29,17 @@ export class AppletView extends MarkdownRenderChild {
 
   onload() {
     const redraw = later(200, () => this.draw());
-    this.registerEvent(this.app.vault.on("modify", (f) => { if (this.failed ? f.path.endsWith(".md") : this.used.has(f.path.normalize("NFC"))) redraw(); }));
+    // After an error, any change may be the fix: a corrected note, or the missing file.
+    const seen = (f: { path: string }) => { if (this.failed || this.used.has(f.path.normalize("NFC"))) redraw(); };
+    this.registerEvent(this.app.vault.on("modify", seen));
+    this.registerEvent(this.app.vault.on("create", seen));
     this.register(redraw.stop);
     this.plugin.views.add(this);
     void this.draw();
   }
   onunload() { this.plugin.views.delete(this); this.turn = -1; this.close(); }
   private get app() { return this.plugin.app; }
-  private clear() { this.close(); this.close = () => {}; this.containerEl.empty(); }
+  private clear() { this.close(); this.close = this.recheck = () => {}; this.containerEl.empty(); }
   private say(text: string) { this.clear(); this.failed = true; this.containerEl.createEl("p", { text, cls: "fenced-applet-error" }); }
 
   async draw() {
@@ -88,17 +93,19 @@ export class AppletView extends MarkdownRenderChild {
         const read = await Promise.all(mds.map(async (n): Promise<[string, NoteFile]> => [n, await readMarkdown(app, paths[n])]));
         return Object.fromEntries(read);
       };
-      const notes = await readNotes(), box = await sandbox(c.modules);
+      let notes = await readNotes();
+      const box = await sandbox(c.modules);
       if (mine !== this.turn) return close();
       this.clear();
       this.close = close;
 
-      const { port1: port, port2 } = new MessageChannel(), tell = (m: ToFrame) => port.postMessage(m);
+      let port: MessagePort | null = null;
+      const tell = (m: ToFrame) => port?.postMessage(m);
       const variables = variablesIn(c.css + Object.values(c.modules).map((m) => m.code).join());
-      const first: Start = { needs: Object.fromEntries(Object.entries(c.modules).map(([name, m]) => [name, m.needs])), entry: c.path, prepare: c.prepare, sqlite: names.filter((n) => files[n].type === "sqlite"), notes, options, css: c.css, look: this.look(variables) };
+      const start = (): Start => ({ needs: Object.fromEntries(Object.entries(c.modules).map(([name, m]) => [name, m.needs])), entry: c.path, prepare: c.prepare, sqlite: names.filter((n) => files[n].type === "sqlite"), notes, options, css: c.css, look: this.look(variables) });
 
       let waiting = 0;
-      const answer = async ({ id, op, file, args }: ToHost & { is: "ask" }) => {
+      const answer = async ({ id, op, file, args }: ToHost & { is: "ask" }, to: MessagePort) => {
         try {
           if (++waiting > MOST_WAITING) throw new Error("Too many requests at once");
           const r = judge(c.manifest, { op, file, args }), path = paths[r.file];
@@ -106,24 +113,68 @@ export class AppletView extends MarkdownRenderChild {
             : r.op === "run" ? await run(app, sql, copies, path, r.sql, r.values)
             : r.op === "write" ? await writeMarkdown(app, path, r.text, r.seen)
             : await setProperties(app, path, r.props);
-          tell({ id, value });
-        } catch (e) { tell({ id, error: (e as Error).message }); } finally { waiting--; }
+          if (r.op !== "query") { written.set(path, await savedAt(path)); wrote = true; look(); }
+          to.postMessage({ id, value } satisfies ToFrame);
+        } catch (e) { to.postMessage({ id, error: (e as Error).message } satisfies ToFrame); } finally { waiting--; }
       };
-      const notOpen = later(8000, () => this.say("The sandbox did not open (frame-not-ready)"));
-      port.onmessage = ({ data: m }: MessageEvent<ToHost>) => {
-        if (m?.is === "ready") notOpen.stop();
-        else if (m?.is === "drawn") approvals.finished(key);
-        else if (m?.is === "height") box.style.height = `${Math.min(Math.max(Number(m.height) || 0, 0), TALLEST) + 2}px`;
-        else if (m?.is === "ask") void answer(m);
+      const notOpen = later(8000, () => { if (box.isConnected) this.say("The sandbox did not open (frame-not-ready)"); });
+      // Obsidian takes a block out of the page when it is scrolled away, and puts it back later. The browser then loads the frame anew, so each load is a new start.
+      const connect = () => {
+        const { port1: mine, port2 } = new MessageChannel();
+        let drawn = false, height = 0;
+        const fit = () => { box.style.height = `${Math.min(Math.max(height, 0), TALLEST) + 2}px`; };
+        port?.close();
+        port = mine;
+        mine.onmessage = ({ data: m }: MessageEvent<ToHost>) => {
+          if (m?.is === "ready") notOpen.stop();
+          else if (m?.is === "drawn") { drawn = true; if (height) fit(); approvals.finished(key); }
+          else if (m?.is === "height") { height = Number(m.height) || 0; if (drawn) fit(); }  // still empty before that: keep the old height, so the note does not jump
+          else if (m?.is === "ask") void answer(m, mine);
+        };
+        approvals.starting(key);
+        notOpen();
+        box.contentWindow!.postMessage(start(), "*", [port2]);
+        if (bar.isConnected) void reload();  // it starts from the files as they are now anyway
       };
 
-      const refresh = later(100, async () => { try { tell({ notes: await readNotes() }); } catch (e) { this.say((e as Error).message); } });
-      const onModify = app.vault.on("modify", (f) => { if (Object.values(paths).includes(f.path.normalize("NFC"))) refresh(); });
+      // What this applet writes is shown at once. What anything else writes is shown at once, or after a press of Reload.
+      const watched = Object.values(paths), changed = new Set<string>(), written = new Map<string, number | undefined>();
+      let wrote = false;
+      const savedAt = async (path: string) => { const file = find(app, path); return file ? (await app.vault.adapter.stat(file.path))?.mtime : undefined; };
+      const bar = createDiv({ cls: "fenced-applet-changed" }), what = bar.createSpan();
+      bar.createEl("button", { text: "Reload" }).onclick = () => void reload();
+      const reload = async () => {
+        changed.clear(); wrote = false; bar.remove();
+        try { tell({ notes: (notes = await readNotes()) }); } catch (e) { this.say((e as Error).message); }
+      };
+      const look = later(100, async () => {
+        for (const path of changed) {
+          const at = await savedAt(path);
+          if (at !== undefined && at === written.get(path)) changed.delete(path);
+          else if (at === undefined || (await openElsewhere(app, path))) return again();  // being replaced, or half written: keep what is shown until it is done
+        }
+        if (mine !== this.turn) return;
+        if (wrote || [...changed].some(plugin.updates.auto)) return void reload();
+        if (!changed.size) return;
+        what.textContent = `${[...changed].join(", ")} changed.`;
+        this.containerEl.prepend(bar);
+      });
+      const again = later(1000, look);
+      const onFile = (f: { path: string }) => { const path = f.path.normalize("NFC").replace(/-(wal|journal)$/, ""); if (watched.includes(path)) { changed.add(path); look(); } };
+      const { vault } = app, events = [vault.on("modify", onFile), vault.on("create", onFile), vault.on("delete", onFile), vault.on("rename", onFile)];  // some programs replace the file instead of changing it
+      this.recheck = look;
+      // A mounted cloud folder may not report a change made on another computer, so also ask for the databases' times while the block is on screen.
+      const databases = names.filter((n) => files[n].type === "sqlite").map((n) => paths[n]), times = new Map<string, number | undefined>();
+      for (const path of databases) times.set(path, await savedAt(path));
+      const check = window.setInterval(() => {
+        if (box.isConnected && !box.ownerDocument.hidden) for (const path of databases) void savedAt(path).then((at) => { if (at !== undefined && at !== times.get(path)) { times.set(path, at); changed.add(path); look(); } });
+      }, CHECK_MS);
+      undo.push(() => window.clearInterval(check));
+      if (mine !== this.turn) return close();
       const onTheme = app.workspace.on("css-change", () => tell({ look: this.look(variables) }));
-      undo.push(notOpen.stop, refresh.stop, () => app.vault.offref(onModify), () => app.workspace.offref(onTheme), () => port.close(), () => box.remove(), () => approvals.finished(key));
+      undo.push(notOpen.stop, look.stop, again.stop, () => events.forEach((e) => vault.offref(e)), () => app.workspace.offref(onTheme), () => port?.close(), () => box.remove(), () => approvals.finished(key));
 
-      approvals.starting(key);
-      box.addEventListener("load", () => box.contentWindow!.postMessage(first, "*", [port2]), { once: true });
+      box.addEventListener("load", connect);
       this.containerEl.append(box);
       notOpen();
     } catch (e) { close(); throw e; }

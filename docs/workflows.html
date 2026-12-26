@@ -1,0 +1,59 @@
+<!doctype html><meta charset="utf-8">
+<!-- docs/shots.mjs draws each .flow to docs/gallery/<id>.png -->
+<style>
+body { margin: 0; width: 1100px; font: 14.5px/1.45 Inter, sans-serif; color: #5c5c5c; background: #fff; }
+* { box-sizing: border-box; }
+.flow { position: relative; padding: 20px; background: #fff; }
+.device { border: 1.5px solid #dcdcdc; border-radius: 14px; background: #fafafa; padding: 14px 18px 18px; }
+h3 { margin: 0 0 12px; font-size: 18px; color: #222; } h3 small { font-size: 14.5px; font-weight: 400; color: #5c5c5c; margin-left: 8px; }
+.steps { display: grid; grid-template-columns: repeat(var(--n), 1fr) 1.45fr; gap: 30px; }
+.step { position: relative; border: 1.5px solid #e4e4e4; border-radius: 10px; background: #fff; padding: 13px 14px; }
+.step + .step::before { content: "→"; position: absolute; left: -24px; top: 44%; font-size: 19px; color: #8a8a8a; }
+.step b { display: block; margin-bottom: 6px; color: #222; font-size: 15.5px; }
+.step i { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 7px; border-radius: 50%; background: #257de0; color: #fff; font: 600 13px Inter; }
+.say { margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: #f1ecfe; color: #222; }
+pre { margin: 10px 0 0; padding: 9px 11px; border-radius: 8px; background: #f6f6f6; color: #222; font: 12px/1.6 "DejaVu Sans Mono", monospace; }
+img { display: block; width: 100%; margin-top: 8px; }
+.top { display: grid; grid-template-columns: 1fr 150px 1fr; align-items: center; }
+.cloud { border-color: #b6d5f8; background: #eef5fe; }
+.top .device { min-height: 124px; } .top h3 { margin-bottom: 4px; }
+.arrow { text-align: center; } .arrow svg, .down svg { display: block; margin: 4px auto 0; }
+.down { display: flex; align-items: center; gap: 12px; width: 50%; margin-left: 50%; padding: 6px 0 6px 230px; } .down svg { margin: 0; }
+</style>
+<svg width="0" height="0" style="position:absolute"><defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8a8a8a"/></marker></defs></svg>
+
+<div class="flow" id="one-computer">
+  <div class="device"><h3>Your computer <small>Obsidian, your files and an AI agent</small></h3>
+    <div class="steps" style="--n:3">
+      <div class="step"><b><i>1</i>Ask</b>Name the file and what you want to see.<div class="say">“Show plan.csv as a timeline, coloured by team.”</div></div>
+      <div class="step"><b><i>2</i>The agent writes</b>The applet, and a block in your note.<pre>```applet
+component: Timeline
+db: data/plan.sqlite
+sql: SELECT …
+```</pre></div>
+      <div class="step"><b><i>3</i>You allow</b>Look at the list of files, and press Allow. It asks again only if the code or the files change.</div>
+      <div class="step"><b><i>4</i>It is in your note</b>Change the data, and it draws again.<img src="gallery/timeline.png"></div>
+    </div>
+  </div>
+</div>
+
+<div class="flow" id="two-computers">
+  <div class="top">
+    <div class="device"><h3>Computer A <small>on all day</small></h3>A script or an AI agent collects data and saves it to an SQLite file. Obsidian is not needed here.</div>
+    <div class="arrow">saves<svg width="110" height="16"><path d="M2 8H104" stroke="#8a8a8a" stroke-width="2" marker-end="url(#a)"/></svg></div>
+    <div class="device cloud"><h3>Synced folder <small>Google Drive, Dropbox, Syncthing…</small></h3>Your vault lives here: the notes, the applets and the data.</div>
+  </div>
+  <div class="down"><svg width="16" height="44"><path d="M8 2V38" stroke="#8a8a8a" stroke-width="2" marker-end="url(#a)"/></svg>brings the new data</div>
+  <div class="device"><h3>Computer B <small>the one you work on, with Obsidian open</small></h3>
+    <div class="steps" style="--n:2">
+      <div class="step"><b><i>1</i>Ask once</b>Give the agent the folder.<div class="say">“Show visits.sqlite as lines, one for each channel, with a goal of 6,000.”</div></div>
+      <div class="step"><b><i>2</i>Allow once</b>The block is in your note.<pre>```applet
+component: Trend
+db: data/visits.sqlite
+goal: 6000
+sql: SELECT …
+```</pre></div>
+      <div class="step"><b><i>3</i>It keeps up</b>When new data arrives, it draws again. Or you press Reload, if you prefer.<img src="gallery/trend.png"></div>
+    </div>
+  </div>
+</div>

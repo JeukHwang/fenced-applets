@@ -7,7 +7,7 @@ You trust this plugin: Obsidian gives every plugin full access. You do not have 
 ## How it holds
 
 1. **A closed page.** An applet runs in a sandboxed frame inside another sandboxed frame, without `allow-same-origin`. It has no access to Obsidian, Node, storage or other frames.
-2. **A strict page policy.** `default-src 'none'`. If the applet sends its own frame to another address, the outer frame's policy refuses it. Only the exact scripts of this page may run, by hash: this plugin's and the code you allowed. There is no `eval`, and nothing the applet makes up later can run.
+2. **A strict page policy.** `default-src 'none'`. If the applet sends its own frame to another address, the outer frame's policy refuses it. Only the exact scripts of this page may run, by hash: this plugin's and the code you allowed. There is no `eval`, and nothing the applet makes up later can run. React's own script loading is taken out in `build.mjs`.
 3. **No WebRTC.** The page policy does not cover it, so every allowed script removes it first. Because of the hash rule, a new frame does not bring it back.
 4. **One door.** The applet has no file handle. It sends requests over a private channel, and `judge()` in `src/note.ts` checks each one against the manifest.
 5. **Read-only twice.** A query runs on a copy in a worker, with `query_only` on, and the copy is thrown away. `ATTACH` and `VACUUM INTO` reach only that worker's memory.
@@ -23,7 +23,7 @@ You trust this plugin: Obsidian gives every plugin full access. You do not have 
 - **Code in a note it may write.** If another plugin runs code from notes (Dataview JS, Templater), an applet that can write a note can leave code there for it. Give write access to a note only to an applet you would trust with that.
 - **An endless loop.** It freezes Obsidian. SQL is the exception: it is stopped after 10 seconds.
 - **Fooling you.** An applet can draw anything inside its own box. Never type a password into one.
-- **Host names, maybe.** Browsers may look up or connect to a host named in a `preconnect` or `dns-prefetch` link without asking the page policy. The test could not tell whether that happens here.
+- **Host names, maybe.** A browser may look up or connect to a host before it asks the page policy. In full Chrome (not in the headless build the test uses) an applet that tried to open another address was refused and sent nothing, but the empty connection to that host was made. A host name can carry a few letters out. Whether Obsidian's own Electron does this, and what `preconnect` and `dns-prefetch` links do, is not known.
 - **Bugs in Chromium's sandbox.** Keep Obsidian up to date.
 
 These checks ran in Chromium with a stand-in for Obsidian, not in Obsidian's own Electron or on a phone.

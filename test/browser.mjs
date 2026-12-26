@@ -21,14 +21,18 @@ const port = tcp.address().port, stun = udp.address().port;
 const component = (manifest, prepare, code) => `# Purpose\nx\n# Manifest\n\`\`\`json\n${JSON.stringify(manifest)}\n\`\`\`\n${prepare ? `\`\`\`ts\n${prepare}\n\`\`\`\n` : ""}# Code\n\`\`\`tsx\n${code}\n\`\`\`\n`;
 const button = (name, js) => `<button onClick={() => { ${js} }}>${name}</button>`;
 const files = {
-  "Table.md": text("examples/Table.md"), "Bars.md": text("examples/Bars.md"), "Todo.md": text("examples/Todo.md"),
+  "Table.md": text("example/vault/applets/Table.md"), "Bars.md": text("example/vault/applets/Bars.md"), "Todo.md": text("example/vault/applets/Todo.md"),
   "데이터/지출.sqlite": database("CREATE TABLE spend (name TEXT, amount INTEGER); INSERT INTO spend VALUES ('Rent', 620000), ('Food', 341000), ('Transport', 88000), ('Books', 45000)"),
   "shop.sqlite": database("CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1), (2)"),
   "plan.md": "---\ntitle: This week\n---\nhello", "secret.md": "secret",
   "Sql.md": component({ files: { db: { type: "sqlite", access: "write" } }, options: { sql: "text" } }, "", `export default ({ db, sql }) => { const [s, set] = require("react").useState("-"); return <><i id="s">{s}</i>${button("go", `set("..."); (sql.startsWith("SELECT") ? db.query(sql) : db.run(sql)).then((r) => set(JSON.stringify(r) ?? "saved"), (e) => set(e.message))`)}</> }`),
   "Note.md": component({ files: { note: { type: "md", access: "write" } } }, "", `export default ({ note }) => { const [s, set] = require("react").useState(""); return <><i id="t">{note.text}|{JSON.stringify(note.properties)}|{s}</i>${button("write", `note.write("one").then(() => note.write("two")).catch((e) => set(e.message))`)}${button("set", `note.set({ title: null, done: true })`)}</> }`),
   "Loop.md": component({}, "", `export default () => { document.title = "x"; while (globalThis.loop !== false) {} }`),
-  "Two/Same.md": "x", "Three/Same.md": "x",
+  ...Object.fromEntries(["Board", "Cards", "Stock"].map((n) => [`gallery/${n}.md`, text(`example/vault/applets/${n}.md`)])), "demo.sqlite": [...fs.readFileSync(new URL("example/vault/data/demo.sqlite", here))],
+  "Coffee.md": /^`{5}md\n([\s\S]*?)^`{5}$/m.exec(text("docs/for-agents.md"))[1],
+  "Live.md": component({ files: { db: { type: "sqlite", access: "write" } } }, 'export default async ({ db }) => ({ n: (await db.query("SELECT a FROM t"))[0].a, add: () => db.run("UPDATE t SET a = a + 1") });', 'export default ({ n, add }) => <><p>n is {n}</p><input placeholder="typing" /><button onClick={add}>add one</button></>'),
+  "Two/Deep.md": component({}, "", "export default () => <i>deep</i>"),
+  "Script.md": component({}, "", `export default () => <><script async src="http://evil.test/script.js" /><i>no script</i></>`),
   "Evil.md": component({ files: { db: { type: "sqlite", access: "read" } } }, `
 export default async ({ db }) => {
   const out = {}, never = (ms) => new Promise((_, no) => setTimeout(() => no(new Error("no answer")), ms));
@@ -128,7 +132,7 @@ await step("asks again for code, manifest or files, not for the purpose, the dat
   await o.show("c", "component: Sql\ndb: shop.sqlite\nsql: DROP TABLE t"); await o.p.waitForTimeout(300); assert.equal(await asks(), 1);  // it can write, so its options count
 });
 await step("bad blocks say what is wrong", async () => {
-  for (const [block, says] of [["component: Nope", /No note named/], ["component: Same", /Several notes/], ["component: Table\ndb: shop.sqlite\nsql: x\nother: secret.md", /"other" is not in the manifest/], ["component: Table\ndb: .obsidian/x.db\nsql: x", /hidden/], ["db: x", /Write component/]]) { await o.show("d", block); await o.p.waitForTimeout(150); assert.match(await o.say("d"), says); }
+  for (const [block, says] of [["component: Nope", /No note named/], ["component: Table\ndb: shop.sqlite\nsql: x\nother: secret.md", /"other" is not in the manifest/], ["component: Table\ndb: .obsidian/x.db\nsql: x", /hidden/], ["db: x", /Write component/]]) { await o.show("d", block); await o.p.waitForTimeout(150); assert.match(await o.say("d"), says); }
 });
 const go = async (sql, want) => { await o.allow("d", `component: Sql\ndb: shop.sqlite\nsql: ${JSON.stringify(sql)}`); await o.frame("d").getByText("go").click(); await until(`${sql} → ${want}`, async () => want.test(await o.frame("d").locator("#s").innerText().catch(() => ""))); };
 await step("SQL: writes, copies, undo, half-done scripts", async () => {
@@ -161,12 +165,56 @@ await step("Markdown: write, properties, and no overwriting of a newer text", as
   await o.p.evaluate(() => { const f = [...window.o.disk.values()].find((x) => x.path === "plan.md"); f.data = f.data.replace("two", "mine"); });  // changed without a notice
   await o.frame("d").getByText("write").click(); await o.frame("d").getByText(/changed by something else/).waitFor(); assert.match(await o.p.evaluate(() => window.o.read("plan.md")), /mine$/);
 });
-await step("revoke", async () => { await o.p.evaluate(() => { const { approvals } = window.o.plugin(); for (const [k] of approvals.list()) { approvals.revoke(k); window.o.plugin().redraw(k); } }); await o.p.waitForTimeout(300); assert.match(await o.p.evaluate(() => window.o.plugin().tab.containerEl.textContent), /^Allowed on this deviceNothing yet/); assert.match(await o.say("b"), /^Allow Bars\.md/); });
+await step("the example in docs/for-agents.md", async () => { await o.allow("d", "component: Coffee\ndb: coffee.sqlite\ngoal: 2"); for (const n of ["1", "2", "3"]) { await o.frame("d").getByText("One more cup").click(); await o.frame("d").locator("b").last().getByText(n, { exact: true }).waitFor(); } assert.equal(await o.frame("d").locator("b").last().getAttribute("data-over"), "true"); });
+await step("the examples that write", async () => {
+  const demo = async (sql) => JSON.stringify(ask(await o.bytes("demo.sqlite"), sql)), d = () => o.frame("d");
+  await o.allow("d", "component: Board\ndb: demo.sqlite\nstages: Lead, Talking, Proposal, Won"); await d().getByLabel("Move Oak & Ember on").click(); await until("moved", async () => (await demo("SELECT stage FROM deal WHERE title = 'Oak & Ember'")) === '[["Talking"]]');
+  await d().getByText("Mira Yoga").dragTo(d().locator("section").last()); await until("dragged", async () => (await demo("SELECT stage FROM deal WHERE title = 'Mira Yoga'")) === '[["Won"]]');
+  await o.allow("d", "component: Stock\ndb: demo.sqlite"); await d().getByLabel("One more Oat milk").click(); await until("counted", async () => (await demo("SELECT have FROM stock WHERE name = 'Oat milk'")) === "[[10]]");
+  await o.allow("d", "component: Cards\ndb: demo.sqlite"); await d().getByText("Show answer").click(); await d().getByText("Good").click(); await until("answered", async () => (await demo("SELECT wait FROM card WHERE id = 1")) === "[[8]]"); await d().getByText("3 due of 7").waitFor();
+});
+await step("scrolled away and back: Obsidian takes the block out of the page, then puts the same one back", async () => {
+  await o.allow("d", "component: Note\nnote: plan.md"); await o.frame("d").getByText(/mine\|/).waitFor(); await o.p.waitForTimeout(300);
+  const height = () => o.p.evaluate(() => document.querySelector("#d > iframe").offsetHeight), before = await height();
+  const away = (ms, change) => o.p.evaluate(async ([wait, edit]) => { const el = document.getElementById("d"), next = el.nextSibling, parent = el.parentNode; el.remove(); if (edit) window.o.write("plan.md", window.o.read("plan.md").replace(...edit)); await new Promise((r) => setTimeout(r, wait)); parent.insertBefore(el, next); }, [ms, change]);
+  await away(100); await o.frame("d").getByText(/mine\|/).waitFor({ timeout: 3000 });
+  await away(400, ["mine", "yours"]); await o.frame("d").getByText(/yours\|/).waitFor({ timeout: 3000 });  // the file changed meanwhile
+  await o.frame("d").getByText("write").click(); await o.frame("d").getByText(/^two\|/).waitFor();  // and it still answers
+  await o.p.evaluate(() => { window.least = Infinity; new ResizeObserver(([e]) => { if (e.target.isConnected && e.contentRect.height) { window.least = Math.min(window.least, e.contentRect.height); } }).observe(document.querySelector("#d > iframe")); });
+  await away(0); await o.frame("d").getByText(/^two\|/).waitFor(); await o.p.waitForTimeout(300); assert.equal(await height(), before);
+  assert.ok((await o.p.evaluate(() => window.least)) >= before - 2, "the page must not jump while the block loads again");
+  await o.show("d", "component: Note\nnote: plan.md"); await away(8500); await o.frame("d").getByText(/^two\|/).waitFor({ timeout: 3000 });  // away before it opened: not an error
+});
+await step("a file changed by something else: by itself, or with a Reload button", async () => {
+  const save = (n, how = "write") => o.p.evaluate(([bytes, h]) => window.o[h]("live.sqlite", Uint8Array.from(bytes).buffer), [database(`CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (${n})`), how]);
+  const shows = (n) => o.frame("d").getByText(`n is ${n}`, { exact: true }).waitFor({ timeout: 6000 }), bar = o.p.locator("#d > .fenced-applet-changed"), tab = await o.p.evaluateHandle(() => { const { containerEl } = window.o.plugin().tab; document.body.append(containerEl); return containerEl; });
+  await save(1, "put"); await o.allow("d", "component: Live\ndb: live.sqlite"); await shows(1);
+  await o.frame("d").getByPlaceholder("typing").fill("kept"); await save(2); await shows(2); assert.equal(await o.frame("d").getByPlaceholder("typing").inputValue(), "kept"); assert.equal(await bar.count(), 0);
+  await o.p.evaluate(() => window.o.drop("live.sqlite")); await o.p.waitForTimeout(300); await shows(2); await save(3, "create"); await shows(3);  // replaced, as sync programs do
+  await o.p.evaluate(() => window.o.put("live.sqlite-wal", new Uint8Array(9).buffer)); await save(4); await o.p.waitForTimeout(500); await shows(3); await o.p.evaluate(() => window.o.drop("live.sqlite-wal")); await shows(4);  // half written: wait
+  await tab.$eval('[aria-label="Update applets by themselves"]', (e) => e.click()); await save(5); await bar.getByText("live.sqlite changed.").waitFor(); await shows(4); await bar.getByText("Reload").click(); await shows(5); assert.equal(await bar.count(), 0);
+  await o.frame("d").getByText("add one").click(); await shows(6); await o.p.waitForTimeout(400); assert.equal(await bar.count(), 0);  // its own change needs no button
+  await tab.$eval('[aria-label="live.sqlite"]', (e) => { e.value = "auto"; e.dispatchEvent(new Event("change")); }); await save(7); await shows(7);
+  await tab.$eval('[aria-label="Update applets by themselves"]', (e) => e.click()); await tab.$eval('[aria-label="live.sqlite"]', (e) => { e.value = "button"; e.dispatchEvent(new Event("change")); }); await save(8); await bar.waitFor(); await shows(7);
+  await o.p.screenshot({ path: new URL("out/reload.png", import.meta.url).pathname, clip: await o.p.locator("#d").boundingBox() });
+  await o.p.evaluate(async () => { const el = document.getElementById("d"), next = el.nextSibling, parent = el.parentNode; el.remove(); await new Promise((r) => setTimeout(r, 50)); parent.insertBefore(el, next); }); await shows(8); assert.equal(await bar.count(), 0);  // scrolled away and back
+  await save(9); await bar.waitFor(); await tab.$eval('[aria-label="live.sqlite"]', (e) => { e.value = "default"; e.dispatchEvent(new Event("change")); }); await shows(9); assert.equal(await bar.count(), 0);  // the setting counts at once
+  await save(10, "put"); await shows(10);  // a mounted folder that reports nothing
+  assert.deepEqual(JSON.parse(await o.p.evaluate(() => window.o.store.data)), { auto: true, files: {} });
+  await o.p.evaluate(() => window.o.plugin().tab.containerEl.remove());
+});
+await step("a block that failed tries again when the missing note appears", async () => {
+  await o.show("d", "component: Later"); await o.p.waitForTimeout(200); assert.match(await o.say("d"), /No note named/);
+  await o.p.evaluate((t) => window.o.create("Later.md", t), component({}, "", "export default () => <i>here now</i>")); await o.p.locator("#d > button").click(); await o.frame("d").getByText("here now").waitFor();
+});
+await step("revoke", async () => { await o.p.evaluate(() => { const { approvals } = window.o.plugin(); for (const [k] of approvals.list()) { approvals.revoke(k); window.o.plugin().redraw(k); } }); await o.p.waitForTimeout(300); assert.match(await o.p.evaluate(() => window.o.plugin().tab.containerEl.textContent), /Allowed on this deviceNothing yet/); assert.match(await o.say("b"), /^Allow Bars\.md/); });
 await step("odd code", async () => {
   await o.allow("d", "component: Crlf"); await o.frame("d").getByText("a b </script> <!--").waitFor();
   await o.show("d", "component: Broken"); await o.p.waitForTimeout(300); if (await o.p.locator("#d > button").count()) await o.p.locator("#d > button").click(); await o.p.waitForTimeout(500);
   console.log("   declared twice:", await o.say("d") || await o.frame("d").locator("body").innerText()); assert.match(await o.say("d") || await o.frame("d").locator(".applet-error").innerText(), /already been declared/);
   await o.show("d", "component: Wrap"); await o.p.waitForTimeout(300); console.log("   closing the wrapper:", (await o.say("d")).slice(0, 90) || "runs");
+  await o.allow("d", "component: Script"); await o.frame("d").getByText("no script").waitFor(); assert.equal(await o.frame("d").locator("script[src]").count(), 0);
+  await o.allow("d", "component: Deep"); await o.frame("d").getByText("deep").waitFor();
   o.errors.length = 0;
 });
 assert.deepEqual(outside, []); assert.deepEqual(o.errors, []); await o.p.close();

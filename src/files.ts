@@ -8,7 +8,8 @@ import { cleanPath, type FileRule } from "./note.ts";
 const LONGEST_MS = 10_000, COPIES = 5, COPY_EVERY_MS = 60 * 60_000;
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
-export const find = (app: App, path: string): TFile | null => app.vault.getFiles().find((f) => f.path.normalize("NFC") === path) ?? null;
+/** Looked up by name, never by listing the vault. macOS may store a name decomposed (NFD). */
+export const find = ({ vault }: App, path: string): TFile | null => vault.getFileByPath(path) ?? vault.getFileByPath(path.normalize("NFD"));
 function need(app: App, path: string) {
   const file = find(app, path);
   if (!file) throw new Error(`No such file: ${path}`);
@@ -49,11 +50,13 @@ export class Sql {
 }
 
 /** A `-wal` or `-journal` file beside the database means another program has it open, or left changes that are not in it yet. */
+export async function openElsewhere(app: App, path: string) {
+  for (const end of ["-wal", "-journal"]) if ((await app.vault.adapter.stat(path + end))?.size) return end;
+  return null;
+}
 async function readDatabase(app: App, file: TFile) {
-  for (const end of ["-wal", "-journal"]) {
-    const beside = await app.vault.adapter.stat(file.path + end);
-    if (beside?.size) throw new Error(`${file.path} is open in another program (${end} file). Close it there first`);
-  }
+  const end = await openElsewhere(app, file.path);
+  if (end) throw new Error(`${file.path} is open in another program (${end} file). Close it there first`);
   return new Uint8Array(await app.vault.readBinary(file));
 }
 const buffer = (bytes: Uint8Array) => bytes.slice().buffer;

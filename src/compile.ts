@@ -1,18 +1,17 @@
 // Turn a component note, and the component notes it imports, into plain JavaScript.
 import type { App, TFile } from "obsidian";
 import { transform } from "sucrase";
+import { find } from "./files.ts";
 import { readNote, type Manifest } from "./note.ts";
 
 export type Modules = Record<string, { code: string; needs: Record<string, string> }>;
 export type Component = { path: string; modules: Modules; prepare: string | null; css: string; manifest: Manifest };
 
-/** A component is named by its note's name, or by its path when two notes share the name. */
+/** A component is named by its note's path, or by its name, which finds the same note as an Obsidian link would. */
 function findNote(app: App, name: string): TFile {
-  const want = name.trim().replace(/\.md$/, "").normalize("NFC"), notes = app.vault.getMarkdownFiles();
-  const is = (f: TFile) => f.path.normalize("NFC").slice(0, -3) === want, named = notes.filter((f) => f.basename.normalize("NFC") === want);
-  const found = notes.find(is) ?? named[0];
-  if (!found) throw new Error(`No note named "${want}"`);
-  if (!is(found) && named.length > 1) throw new Error(`Several notes are named "${want}". Give the path: ${named.map((f) => f.path).join(", ")}`);
+  const want = name.trim().replace(/\.md$/, "").normalize("NFC"), note = `${want}.md`;
+  const found = find(app, note) ?? app.metadataCache.getFirstLinkpathDest(note, "");
+  if (found?.extension !== "md") throw new Error(`No note named "${want}"`);
   return found;
 }
 

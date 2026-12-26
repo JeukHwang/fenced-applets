@@ -1,95 +1,114 @@
 # Fenced Applets
 
-An Obsidian plugin that runs a note as a small React app, in a closed sandbox, over the SQLite and Markdown files you choose.
+**Small apps inside your Obsidian notes, made by asking for them.** A board for your clients, a chart of your savings, flashcards from your lecture notes. They draw from files in your vault, and what you change in them is saved there.
 
-![A to-do list, a bar chart and a table, each drawn from a file in the vault](docs/screenshot.png)
+![Savings over four years, drawn as bands that flow from column to column](docs/gallery/flow.png)
 
-One note is one app. It says what it is for, which files it wants, and how to draw them. There is no build step, no server and no internet.
+## Ask an agent to make one
 
-## Use an applet
+Send this to an AI agent that can work with files on your computer (Claude Code, Codex, Cursor and so on). Change only the last line:
 
-Copy a note from [`examples/`](examples) into your vault, then put a block in any note:
+```text
+Clone https://github.com/JeukHwang/fenced-applets and follow its AGENTS.md
+to make me an applet in my Obsidian vault. Find the vault yourself,
+and ask me if you can't find it or there is more than one.
 
-````
-```applet
-component: Table
-db: data/shop.sqlite
-sql: SELECT name, price FROM item
-```
-````
-
-`component` is the name of the applet's note (or its path, if two notes share the name). The other lines are what its manifest asks for. The first time, the plugin lists the files and asks. It asks again when the code, the manifest or the files change, and for an applet that can write, when its options change. Editing the purpose or the data does not ask.
-
-## Write an applet
-
-A note with three headings. [`examples/Todo.md`](examples/Todo.md) uses every part and is a good one to copy.
-
-| Heading | Holds |
-|---|---|
-| `# Purpose` | Plain text. |
-| `# Manifest` | A `json` block: the files and options. Then, if you want, a `ts` block: a function that turns them into params. |
-| `# Code` | A `tsx` block: `export default` a React component that takes the params. Then, if you want, a `css` block. |
-
-**The json block**
-
-```json
-{
-  "files": {
-    "db": { "type": "sqlite", "access": "write", "create": "CREATE TABLE item (id INTEGER PRIMARY KEY, title TEXT)" },
-    "note": { "type": "md", "access": "read" }
-  },
-  "options": { "limit": "number?" }
-}
+I want: a board of my clients, where I can drag a card to the next stage.
 ```
 
-- `type` is `sqlite` or `md`. `access` is `read` or `write`.
-- `create` is optional: SQL that makes the database if it is missing.
-- An option is `text`, `number` or `boolean`. A `?` at the end means it may be left out.
+It sets up the plugin, makes the app and tells you which note to open. You turn the plugin on once, and press **Allow** when the app asks for its files.
 
-**The ts block** gets the files and the options, and returns the params. It runs again when a file changes. Without it, the code gets the files and options as they are.
+- **Not sure what you want?** End with "I want: three ideas that fit my notes".
+- **Not quite right?** Say so: "sort by date", "the names are cut off". If you see a red message, paste it.
 
-```ts
-export default async ({ db }, { limit = 100 }) => ({
-  items: await db.query("SELECT * FROM item LIMIT ?", [limit]),              // a value
-  add: (title) => db.run("INSERT INTO item (title) VALUES (?)", [title]),    // a function that changes a file
-});
-```
+## What you get
 
-| File | Has |
+- **Made for you.** Not a template to fill in: your columns, your words, your sums. Ask for a change and it changes.
+- **Next to your writing.** The app sits in the note where you need it, in your theme.
+- **Yours.** Your data stays in ordinary files in your vault. No account, no server, and it works offline.
+- **Up to date.** When something else changes the data (a script, an agent, a sync), the app draws again by itself. Prefer to decide when? Turn that off in the settings, for all files or for one, and you get a Reload button.
+- **It asks first.** Each app lists the files it wants. It gets those and no others.
+
+## Gallery
+
+| | |
 |---|---|
-| `sqlite` | `query(sql, values?)` gives rows as objects. `run(sql, values?)` changes the file. |
-| `md` | `text`, `properties`, `set({ key: value })` (`null` removes a key), `write(text)` (keeps the properties). |
+| **[Timeline](example/vault/applets/Timeline.md)**: events, building work, a thesis<br>![A festival plan as bars on a calendar](docs/gallery/timeline.png) | **[Board](example/vault/applets/Board.md)**: clients, job applications, articles<br>![Client cards in four columns](docs/gallery/board.png) |
+| **[Trend](example/vault/applets/Trend.md)**: marketing, training, sleep<br>![Three lines and a goal](docs/gallery/trend.png) | **[Scatter](example/vault/applets/Scatter.md)**: lab results, price and sales<br>![Two groups of points, each with a fitted line](docs/gallery/scatter.png) |
+| **[Grid](example/vault/applets/Grid.md)**: busy hours, grades, returning customers<br>![Guests by weekday and hour, darker where busier](docs/gallery/grid.png) | **[Stock](example/vault/applets/Stock.md)**: kitchens, shops, labs<br>![What is left, with a mark where to order](docs/gallery/stock.png) |
+| **[Cards](example/vault/applets/Cards.md)**: languages, medicine, law<br>![A flashcard with four answers](docs/gallery/cards.png) | **[Heatmap](example/vault/applets/Heatmap.md)**: writing, practice, habits<br>![A year of days, darker where more was written](docs/gallery/heatmap.png) |
 
-**The tsx block** can import `react` and other applet notes (`import { sum } from "./money-math"`), nothing else. Obsidian's theme variables work, and so does `.theme-dark`.
+The picture at the top is [Flow](example/vault/applets/Flow.md). There is also a plain [Table](example/vault/applets/Table.md), [Bars](example/vault/applets/Bars.md) and a [Todo](example/vault/applets/Todo.md) list. All the data is made up, and the pictures were taken in the plugin's test page, not in Obsidian.
 
-## Limits
+**See them live:** [download this repository](https://github.com/JeukHwang/fenced-applets/archive/refs/heads/main.zip), unzip it, and in Obsidian choose **Open folder as vault** → `example/vault`. Trust the vault when Obsidian asks (the plugin is inside), then press **Allow** on any block. Your own vault is not touched.
 
-- A database is read and written whole. A few megabytes is fine; 50 MB is slow.
-- A query may take 10 seconds and give 100,000 rows. With values, `run` takes one statement. A script that fails halfway saves nothing.
-- Nothing is saved over a change made by something else in the meantime, or while another program has the database open.
-- Before an applet changes a database, a copy is kept: one an hour, five for each file. Restore them in the plugin's settings. For notes, use Obsidian's own File recovery.
-- An applet with an endless loop freezes Obsidian. After a restart it is not started again by itself.
-- Not tried on a phone yet.
+## Two ways to use it
 
-What the sandbox stops, and what it does not: [`SECURITY.md`](SECURITY.md).
+**On one computer.** Your files, Obsidian and the agent are in the same place. This is all most people need.
 
-## What this will not do
+![One computer: ask, the agent writes the applet, you allow it, and it is in your note](docs/gallery/one-computer.png)
 
-Internet access, npm packages, folders of files, access to Obsidian or to other plugins, or a looser sandbox for one applet that does not work in it.
+**On two computers.** One collects data all day: a home server, an office machine, a script on a timer. The other shows it in Obsidian, through a folder that both share.
 
-## Install
+![Two computers: one saves data to a synced folder, the other draws it in Obsidian and keeps up](docs/gallery/two-computers.png)
 
-Needs Obsidian 1.13 or later. Put `main.js`, `manifest.json` and `styles.css` in `<vault>/.obsidian/plugins/fenced-applets/`, restart Obsidian, and turn on **Fenced Applets** in Settings → Community plugins.
+With two, let only one of them write to a database. Sync programs copy whole files, so two changes at once can cost you one. If you want to change things in the applet as well, ask the agent to keep those in a file of their own.
 
-## Develop
+## What to ask for
 
-`npm install`, then `npm run check`, `npm run lint`, `npm run build` and `npm test` (once: `npx playwright install chromium`). `main.js` is committed, so build before a commit.
+Name the data, what you want to see first, and what you want to be able to change.
 
-| File | Does |
+| You are | Say |
 |---|---|
-| `src/note.ts` | The note format, and `judge()`: may this applet do this? |
-| `src/compile.ts` | Turns a note, and the notes it imports, into JavaScript. |
-| `src/approvals.ts` | What you said yes to, on this device. |
-| `src/view.ts` | One block on screen: asks, opens the sandbox, answers its requests. |
-| `src/sandbox.ts`, `src/frame.tsx` | The closed page, and what runs in it. |
-| `src/files.ts`, `src/sql.worker.ts` | Reads and writes the vault. SQLite runs in a worker. |
+| Freelancer | "Use Board for `data/clients.csv`. Stages: Lead, Talking, Proposal, Won. Show the total of each column." |
+| Teacher | "From `grades.csv`, use Grid: students down, assignments across. Under it, list who is missing two or more." |
+| Student | "Read my notes in `Anatomy/` and make 40 cards for Cards. Ask me about the ones I miss again the same day." |
+| Researcher | "Use Scatter for `trial.sqlite`: dose against response, one colour for each group. Let me leave out a point by clicking it." |
+| Project manager | "Use Timeline for `plan.csv`. Colour by team, and let me set how much of a task is done." |
+| Shop or café owner | "Use Stock for these 30 items. Add a button that shows the order as text I can copy, one part for each supplier." |
+| Marketer | "Use Trend for the visits in `stats.csv`, by channel, with a goal of 6,000 a month." |
+| Writer | "A Heatmap of the words I wrote each day, from `log.sqlite`, with a field to add today's count." |
+| Coach or athlete | "Trend of weekly distance with a goal line, and under it a form to log a session." |
+| Household | "Use Flow to show how our savings are split each January, and let me edit the amounts below it." |
+| Event planner | "A seating plan: 12 round tables, and guests from `guests.csv` I can drag to a seat. Mark who has an allergy." |
+| Developer | "Table of `incidents.sqlite` with a filter by service, and the count for each week as bars above it." |
+
+## Before you press Allow
+
+An app runs in a closed box: it cannot reach the internet, Obsidian, or a file that is not on its list. The box is not perfect, and it has had no outside security review. What can still go wrong:
+
+- **It can spoil a file you let it change.** The plugin keeps copies of a database before changes, one an hour, the last five (restore them in its settings). It keeps none of notes: use Obsidian's File recovery. For anything you cannot lose, have your own backup.
+- **It can freeze Obsidian** if its code never ends. Restart, and that app stays closed until you open it.
+- **It can lie to you.** An app can draw anything inside its box. Never type a password into one.
+- **It might leak a few letters.** In some browsers a blocked app can still make a computer look up a host name. Whether Obsidian does is not known. Keep secrets out of files you give to an app you do not trust.
+- **It can leave code in a note it may change.** If you use a plugin that runs code from notes (Dataview JS, Templater), give write access to notes only to apps you trust.
+- **The agent is not in the box.** It can read and change whatever you let it on your computer, and what it reads may go to the company that runs it.
+
+So: take apps from people you trust, or have your agent write them, and look at the list of files before you press Allow. The details are in [`SECURITY.md`](SECURITY.md).
+
+## What it is not
+
+- **Not a way to get online.** No live prices, no sync with other services, no web pages.
+- **Not a full Obsidian plugin.** An app cannot add commands, change other notes on its own, or talk to other plugins.
+- **Not for a whole folder of notes.** An app sees the files you name, one by one. To list and sort notes, use Obsidian's own Bases.
+- **Not for big data.** A few megabytes is fine, 50 MB is slow.
+- **Not tried on a phone yet.** It needs Obsidian 1.13 or later.
+
+## Other plugins you might look at
+
+Not mine, and I have no connection to the people who make them. I cannot answer for them, and I have not tested them together with this one. They are here only because they do things this plugin leaves out. Any community plugin gets full access to your vault, so read its page and its review before you install it.
+
+| If you want to | You could look at |
+|---|---|
+| List, filter and sort your **notes** | **Bases**, built into Obsidian. If that is enough, you need no applet. |
+| Look inside an **SQLite** file, to see what an agent put there | [SQL Viewer](https://community.obsidian.md/plugins/sql-viewer), or [SQLite Explorer](https://community.obsidian.md/plugins/sqlite-explorer) (desktop only). Both say they never change the database. |
+| Query a **CSV** file or your notes with SQL | [SQLSeal](https://community.obsidian.md/plugins/sqlseal). It can change notes in some cases, and Obsidian's review of it says "Caution" (December 2026). |
+| Keep queries you already have in **Dataview** | [Dataview](https://community.obsidian.md/plugins/dataview). It has had no stable release for a long time, so for something new, look at Bases first. If you use its JavaScript queries, see [Before you press Allow](#before-you-press-allow). |
+
+For example: Bases for the list of client notes, and an applet under it for the picture that a list cannot give.
+
+## Without an agent
+
+Put `main.js`, `manifest.json` and `styles.css` in `<vault>/.obsidian/plugins/fenced-applets/`, restart Obsidian, and turn on **Fenced Applets** in Settings → Community plugins. Then copy a note from [`example/vault/applets/`](example/vault/applets) and its block from [`Gallery.md`](example/vault/Gallery.md).
+
+How an app is written: [`docs/for-agents.md`](docs/for-agents.md). How this plugin is built: [`AGENTS.md`](AGENTS.md#changing-the-plugin). Both are for people too.
