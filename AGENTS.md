@@ -8,7 +8,7 @@
 
 Read [`SECURITY.md`](SECURITY.md) before you touch the sandbox, and do not loosen it to make one applet work.
 
-`npm install`, then `npm run check`, `npm run lint`, `npm run build` and `npm test` (once: `npx playwright install chromium`). `main.js` is committed, so build before a commit. `npm run shots` draws the gallery again.
+`npm install`, then `npm run check`, `npm run lint`, `npm run build` and `npm test` (once: `npx playwright install chromium`). `main.js` is committed, so build before a commit. `npm run shots` draws the gallery again, and `npm run compare` the picture at the top of the README, in the real Obsidian.
 
 To release, raise the version in `manifest.json` and `package.json`, build, commit, and push a tag that is exactly the version (`0.1.4`). GitHub Actions builds it again, checks that it matches the committed `main.js`, attests the files and publishes the release.
 
@@ -24,6 +24,7 @@ To release, raise the version in `manifest.json` and `package.json`, build, comm
 | `docs/for-agents.md` | The format, for an agent that writes an applet. |
 | `example/vault/` | A vault to open as it is. `npm run build` puts the plugin in it. |
 | `docs/demo.mjs`, `docs/shots.mjs` | Make the gallery's data and its pictures. |
+| `docs/compare.mjs`, `docs/compare.html` | Make the picture at the top of the README. |
 
 - Obsidian's directory scans each release. Do not bring back what it flags: an element made with `createElement("script")` (`build.mjs` takes React's out, and stops if React changes), or listing the whole vault with `getFiles`.
 - Obsidian takes a block out of the page when it is scrolled away and puts the same one back, which loads the frame again. `connect()` in `src/view.ts` starts anew on every load.
