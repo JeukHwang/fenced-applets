@@ -11,15 +11,18 @@ window.fake = (files, code) => {
   const app = {
     vault: {
       configDir: ".obsidian", getFileByPath: (p) => { const f = disk.get(p); return f && visible(f) ? f : null; },
-      cachedRead: async (f) => f.data, readBinary: async (f) => f.data.slice(0), modifyBinary: async (f, b) => change(f, b), createBinary: async (p, b) => { await new Promise((r) => setTimeout(r, 30)); if (get(p)) throw new Error("File already exists."); emit("create", put(p, b)); },
+      cachedRead: async (f) => f.data, readBinary: async (f) => f.data.slice(0), modifyBinary: async (f, b) => change(f, b), createFolder: async (p) => app.vault.adapter.mkdir(p), createBinary: async (p, b) => { const dir = p.split("/").slice(0, -1).join("/"); if (dir && !(await app.vault.adapter.exists(dir))) throw new Error(`ENOENT: no such file or directory, open '${p}'`); await new Promise((r) => setTimeout(r, 30)); if (get(p)) throw new Error("File already exists."); emit("create", put(p, b)); },
       process: async (f, fn) => change(f, fn(f.data)), on: (name, fn) => { const l = { name, fn }; listeners.push(l); return l; }, offref: (l) => listeners.splice(listeners.indexOf(l), 1),
       adapter: {
         stat: async (p) => { const f = get(p); return f ? { mtime: f.mtime, size: size(f.data) } : null; }, mkdir: async (p) => void p.split("/").reduce((a, x) => { const d = a ? `${a}/${x}` : x; folders.add(d.normalize("NFD")); return d; }, ""),
-        exists: async (p) => folders.has(p.normalize("NFD")), writeBinary: async (p, b) => void put(p, b), readBinary: async (p) => get(p).data.slice(0), remove: async (p) => void disk.delete(p.normalize("NFD")),
+        exists: async (p) => folders.has(p.normalize("NFD")) || [...disk.keys()].some((k) => k === p.normalize("NFD") || k.startsWith(p.normalize("NFD") + "/")), writeBinary: async (p, b) => void put(p, b), readBinary: async (p) => get(p).data.slice(0), remove: async (p) => void disk.delete(p.normalize("NFD")),
         list: async (p) => { const at = p.normalize("NFD") + "/", child = (x) => x.startsWith(at) && !x.slice(at.length).includes("/"); return { files: [...disk.keys()].filter(child), folders: [...folders].filter(child) }; },
       },
     },
-    metadataCache: { getFirstLinkpathDest: (link) => { const end = "/" + link.normalize("NFD").toLowerCase(); return [...disk.values()].find((f) => visible(f) && ("/" + f.path).toLowerCase().endsWith(end)) ?? null; } },
+    metadataCache: {
+      getFirstLinkpathDest: (link) => { const end = "/" + link.normalize("NFD").toLowerCase(), all = [...disk.values()].filter((f) => visible(f) && ("/" + f.path).toLowerCase().endsWith(end)); return all.find((f) => "/" + f.path.toLowerCase() === end) ?? all[0] ?? null; },
+      uniqueFileLookup: { get: (name) => [...disk.values()].filter((f) => visible(f) && f.path.split("/").pop().toLowerCase() === name.normalize("NFD")) },
+    },
     workspace: { on: () => 0, offref() {} },
     fileManager: { processFrontMatter: async (f, fn) => { const m = /^---\n([\s\S]*?)\n---\n/.exec(f.data), o = parseYaml(m[1]); fn(o); change(f, `---\n${Object.entries(o).map(([k, v]) => `${k}: ${v}`).join("\n")}\n---\n${f.data.slice(m[0].length)}`); } },
     loadLocalStorage: (k) => (store[k] ? JSON.parse(store[k]) : null), saveLocalStorage: (k, v) => { store[k] = JSON.stringify(v); },

@@ -10,8 +10,9 @@ Two measurements against each other, with a straight line fitted to each group: 
 ```
 
 ```ts
+const number = (v) => { if (v !== null && typeof v !== "number") throw new Error(`"${v}" is not a number`); return v; };
 export default async ({ db }, { sql, title = "", x = "x", y = "y" }) => {
-  const points = (await db.query(sql)).map((row) => Object.values(row)).filter((r) => r[0] !== null && r[1] !== null).map(([a, b, group = ""]) => ({ a, b, group }));
+  const points = (await db.query(sql)).map((row) => Object.values(row)).filter((r) => r[0] !== null && r[1] !== null).map(([a, b, group = ""]) => ({ a: number(a), b: number(b), group }));
   const names = [...new Set(points.map((p) => p.group))];
   if (names.length > 3) throw new Error("At most three groups");
   const groups = names.map((name) => {
@@ -28,7 +29,8 @@ export default async ({ db }, { sql, title = "", x = "x", y = "y" }) => {
 ```tsx
 import { useState } from "react";
 
-const W = 720, H = 340, L = 48, R = 12, T = 10, B = 42;
+const W = 720, H = 340, T = 10, B = 42;
+const widest = (ticks) => Math.max(...ticks.map((t) => String(t).length));
 function scale(values, from, to) {
   const lo = Math.min(...values), hi = Math.max(...values), raw = (hi - lo || 1) / 5, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].find((m) => m * p >= raw) * p;
   const a = Math.floor(lo / step) * step, b = Math.max(Math.ceil(hi / step) * step, a + step);
@@ -38,7 +40,8 @@ function scale(values, from, to) {
 export default function Scatter({ title, x, y, points, groups }) {
   const [on, setOn] = useState(null);
   if (!points.length) return <p>No rows</p>;
-  const h = scale(points.map((p) => p.a), L, W - R), v = scale(points.map((p) => p.b), H - B, T);
+  const v = scale(points.map((p) => p.b), H - B, T), L = Math.max(48, 26 + 7 * widest(v.ticks));
+  const across = points.map((p) => p.a), R = Math.max(12, 3.6 * widest(scale(across, 0, 1).ticks)), h = scale(across, L, W - R);
   return (
     <>
       <header><b>{title}</b><span>{on ? `${on.group} ${x} ${on.a}, ${y} ${on.b}` : `${points.length} points`}</span></header>

@@ -85,7 +85,7 @@ goal: 2
 ```
 ````
 
-- **`json`**: `files` and `options`, no other keys. A file is `sqlite` or `md`, `read` or `write`. Ask for `read` unless the applet must change the file. `create` (sqlite with `write` only) makes the file if it is missing.
+- **`json`**: `files` and `options`, no other keys. A file is `sqlite` or `md`, `read` or `write`. Ask for `read` unless the applet must change the file. `create` (sqlite with `write` only) makes the file, and its folder, if it is missing.
 - An option is `text`, `number` or `boolean`, with `?` if it may be left out. The keys of the block are exactly the names in `files` and `options`.
 - **`ts`**: gets `(files, options)`, returns the props of the component. It runs again when a file changes, so the component needs no loading or refreshing code. Put the queries and arithmetic here.
 - **`tsx`**: `export default` a React component. **`css`**: its styles.
@@ -119,13 +119,13 @@ goal: 2
 ## How it behaves
 
 - **Paths** are from the top of the vault. Hidden files and folders (`.obsidian/…`) and `..` are refused. An `md` file must end in `.md`. A database made by `create` must end in `.sqlite`, `.sqlite3` or `.db`.
-- **`component`** is the note's name, or its path. If two notes share the name, it is the one an Obsidian link would open.
+- **`component`** is the note's name, or its path. If more notes share the name, it is the one an Obsidian link would open, unless only another one has an applet in it.
 - **The `ts` block runs again** each time one of its files changes, also after the applet's own write. So after `run`, do not add the new row to state yourself: it arrives as a new prop. Without a `ts` block the component gets the files and options directly.
 - **Changes from outside** (a script, a sync, you) show within a few seconds, or after a press of Reload if the user chose that in the settings. Do not build a refresh button or a timer.
 - **If a script feeds the database**, let it write a new file beside it and rename that over the old one, or use one short transaction and close it, without WAL. In a cloud folder (Google Drive, iCloud, Dropbox) whole files are copied, so only one computer should write: give what the applet changes its own file.
 - **Reading** happens on a copy, with writing off. A query has 10 seconds and 100,000 rows. Use `LIMIT` and sum up in SQL.
 - **Writing** reads and saves the whole file, one write at a time. A script without values may have many statements, and saves nothing if it fails halfway. `write(text)` fails if the note was changed by something else in the meantime.
-- **SQLite types:** there is no boolean, so use 0 and 1. A column without a name in `SELECT` is named after its expression: write `AS`.
+- **SQLite types:** there is no boolean, so use 0 and 1. A column without a name in `SELECT` is named after its expression: write `AS`. A name that is a whole number (`"2024"`) cannot keep its place, and two columns cannot share a name (`p.value, q.value`): both are errors until you rename them with `AS`. A whole number above 2^53, such as an id from another service, is an error too: read it as text with `CAST(id AS TEXT) AS id`. `WHERE id = ?` still finds it if the column is `INTEGER`.
 - **Height** follows the content. **Links** to web pages do nothing, so show the address as text.
 
 ## When it goes wrong
@@ -137,6 +137,8 @@ goal: 2
 | `"x" is not in the manifest` | The block has a key that the `json` block does not name |
 | `x: missing (text)` | An option without `?` was left out |
 | `X.sqlite is open in another program` | A `-wal` or `-journal` file is beside it. Close the other program |
+| `Two columns are named`, `would not stay in its place`, `is too big a number` | See SQLite types, above: rename the column with `AS`, or `CAST` the number to text |
+| `no tsx block under # Code` | No note with this name has an applet in it, or `component` is the path of an ordinary note |
 | `was changed by something else` | Two things wrote at once. Try again |
 | `Cannot import "x"` | Only `react` and `./other-applet` can be imported |
 | `did not finish opening last time` | The code froze Obsidian, or Obsidian was closed while it opened. Look for an endless loop |

@@ -1,5 +1,5 @@
 # Purpose
-A year of days, darker where there was more: words written, hours practised, commits, visitors. The query gives two columns: day (YYYY-MM-DD) and a number. Point at a day to read it.
+A year of days, darker where there was more: words written, hours practised, commits, visitors. The query gives two columns: day (YYYY-MM-DD, a time after it is ignored) and a number. Rows on the same day are added up. Point at a day to read it.
 
 # Manifest
 ```json
@@ -11,11 +11,15 @@ A year of days, darker where there was more: words written, hours practised, com
 
 ```ts
 const DAY = 86400000;
+const number = (v) => { if (v !== null && typeof v !== "number") throw new Error(`"${v}" is not a number`); return v; };
+const day = (v) => { const d = String(v).slice(0, 10); if (!/^\d{4}-\d\d-\d\d$/.test(d) || Number.isNaN(Date.parse(d))) throw new Error(`"${v}" is not a day (YYYY-MM-DD)`); return d; };
 export default async ({ db }, { sql, title = "", unit = "" }) => {
-  const values = new Map((await db.query(sql)).map((row) => Object.values(row))), last = [...values.keys()].sort().at(-1);
+  const values = new Map();
+  for (const [at, n] of (await db.query(sql)).map((row) => Object.values(row))) if (at !== null) values.set(day(at), (values.get(day(at)) ?? 0) + number(n));
+  const last = [...values.keys()].sort().at(-1);
   if (!last) return { title, unit, weeks: [], best: 0, total: 0, active: 0 };
   const end = Date.parse(last), start = end - (52 * 7 + ((new Date(end).getUTCDay() + 6) % 7)) * DAY;
-  const days = Array.from({ length: (end - start) / DAY + 1 }, (_, i) => { const day = new Date(start + i * DAY).toISOString().slice(0, 10); return { day, value: values.get(day) ?? 0 }; });
+  const days = Array.from({ length: (end - start) / DAY + 1 }, (_, i) => { const date = new Date(start + i * DAY).toISOString().slice(0, 10); return { day: date, value: values.get(date) ?? 0 }; });
   const weeks = Array.from({ length: Math.ceil(days.length / 7) }, (_, i) => days.slice(i * 7, i * 7 + 7));
   return { title, unit, weeks, best: Math.max(...days.map((d) => d.value)), total: days.reduce((sum, d) => sum + d.value, 0), active: days.filter((d) => d.value > 0).length };
 };

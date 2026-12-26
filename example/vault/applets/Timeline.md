@@ -1,5 +1,5 @@
 # Purpose
-A plan as bars on a calendar, coloured by team, filled as far as each task is done. The query gives: name, group, start, end (YYYY-MM-DD) and how much is done (0 to 1). At most six groups. `today` moves the line for a printed plan; leave it out for the real day.
+A plan as bars on a calendar, coloured by team, filled as far as each task is done. The query gives: name, group, start, end (YYYY-MM-DD) and how much is done (0 to 1). A task without an end is drawn as one day, and is never late; one without any date has no bar. At most six groups. `today` moves the line for a printed plan; leave it out for the real day.
 
 # Manifest
 ```json
@@ -10,8 +10,10 @@ A plan as bars on a calendar, coloured by team, filled as far as each task is do
 ```
 
 ```ts
+const day = (v) => { const d = String(v).slice(0, 10); if (!/^\d{4}-\d\d-\d\d$/.test(d) || Number.isNaN(Date.parse(d))) throw new Error(`"${v}" is not a day (YYYY-MM-DD)`); return d; };
+const time = (v) => (v === null ? null : Date.parse(day(v)));
 export default async ({ db }, { sql, title = "", today = new Date().toLocaleDateString("sv") }) => {
-  const tasks = (await db.query(sql)).map((row) => { const [name, group, start, end, done] = Object.values(row); return { name, group, start: Date.parse(start), end: Date.parse(end) + 86400000, done: done ?? 0 }; });
+  const tasks = (await db.query(sql)).map((row) => { const [name, group, start, end, done] = Object.values(row), from = time(start) ?? time(end); return { name, group: group ?? "No group", start: from, end: from === null ? null : (time(end) ?? from) + 86400000, open: end === null, done: done ?? 0 }; });
   const groups = [...new Set(tasks.map((t) => t.group))];
   if (groups.length > 6) throw new Error("At most six groups");
   return { title, tasks, groups, today: Date.parse(today) };
@@ -25,10 +27,10 @@ const date = (t) => new Date(t).toLocaleString("en", { month: "short", day: "num
 
 export default function Timeline({ title, tasks, groups, today }) {
   if (!tasks.length) return <p>No rows</p>;
-  const from = Math.min(...tasks.map((t) => t.start)), to = Math.max(...tasks.map((t) => t.end)), x = (t) => LEFT + ((t - from) / (to - from)) * (W - LEFT - 4), bottom = TOP + tasks.length * ROW;
+  const dated = tasks.filter((t) => t.start !== null), from = dated.length ? Math.min(...dated.map((t) => t.start)) : today, to = dated.length ? Math.max(...dated.map((t) => t.end)) : today + DAY, x = (t) => LEFT + ((t - from) / (to - from)) * (W - LEFT - 4), bottom = TOP + tasks.length * ROW;
   const step = Math.max(1, Math.ceil((to - from) / DAY / 7 / 8)) * 7 * DAY, ticks = [];
   for (let t = from; t < to - step / 3; t += step) ticks.push(t);
-  const late = tasks.filter((t) => t.end <= today && t.done < 1).length, inside = today >= from && today <= to;
+  const late = dated.filter((t) => !t.open && t.end <= today && t.done < 1).length, inside = today >= from && today <= to;
   return (
     <>
       <header><b>{title}</b><span>{tasks.filter((t) => t.done >= 1).length} of {tasks.length} done{late > 0 && `, ${late} late`}</span></header>
@@ -38,10 +40,10 @@ export default function Timeline({ title, tasks, groups, today }) {
           const y = TOP + i * ROW + 6, w = Math.max(x(t.end) - x(t.start), 6), color = `var(--c${groups.indexOf(t.group)})`;
           return (
             <g key={i}>
-              <title>{`${t.name}: ${date(t.start)} to ${date(t.end - DAY)}, ${Math.round(t.done * 100)}%`}</title>
+              <title>{`${t.name}: ${t.start === null ? "no date" : `${date(t.start)} to ${t.open ? "?" : date(t.end - DAY)}`}, ${Math.round(t.done * 100)}%`}</title>
               <text x={0} y={y + 13} className="name">{t.name}</text>
-              <rect x={x(t.start)} y={y} width={w} height={17} rx={4} fill={color} opacity={0.25} />
-              {t.done > 0 && <rect x={x(t.start)} y={y} width={w * Math.min(t.done, 1)} height={17} rx={4} fill={color} />}
+              {t.start !== null && <rect x={x(t.start)} y={y} width={w} height={17} rx={4} fill={color} opacity={0.25} />}
+              {t.start !== null && t.done > 0 && <rect x={x(t.start)} y={y} width={w * Math.min(t.done, 1)} height={17} rx={4} fill={color} />}
             </g>
           );
         })}

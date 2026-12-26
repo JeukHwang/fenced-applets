@@ -16,6 +16,13 @@ function need(app: App, path: string) {
   return file;
 }
 
+/** Make a file, and the folders it is in. */
+async function make({ vault }: App, path: string, bytes: ArrayBuffer) {
+  const folder = path.split("/").slice(0, -1).join("/");
+  if (folder && !(await vault.adapter.exists(folder))) await vault.createFolder(folder);
+  await vault.createBinary(path, bytes);
+}
+
 /** One worker for each applet on screen, one job at a time. */
 export class Sql {
   private worker: Worker | null = null;
@@ -87,7 +94,7 @@ export const prepareFile = (app: App, sql: Sql, path: string, rule: FileRule) =>
   if (!rule.create) throw new Error(`No such file: ${path}`);
   if (!/\.(sqlite3?|db)$/i.test(path)) throw new Error(`${path}: a new database must end in .sqlite, .sqlite3 or .db`);
   const { bytes } = await sql.do({ sql: rule.create, args: [], write: true });
-  await app.vault.createBinary(path, buffer(bytes!));
+  await make(app, path, buffer(bytes!));
 });
 
 const split = (note: string) => { const top = FRONTMATTER.exec(note)?.[0] ?? ""; return { top, body: note.slice(top.length) }; };
@@ -127,7 +134,7 @@ export class Copies {
   /** Put a copy back. What is there now is copied first, so this can be undone as well. */
   restore = ({ path, file: copy }: Copy) => inLine(async () => {
     const { vault } = this.app, bytes = await vault.adapter.readBinary(copy), file = find(this.app, path);
-    if (!file) return void (await vault.createBinary(cleanPath(path), bytes));
+    if (!file) return make(this.app, cleanPath(path), bytes);
     await this.keep(path, await readDatabase(this.app, file), true);
     await vault.modifyBinary(file, bytes);
   });

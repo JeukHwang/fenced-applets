@@ -10,22 +10,26 @@ Draw a query with two columns, a name and a number, as bars.
 ```
 
 ```ts
+const number = (v) => { if (v !== null && typeof v !== "number") throw new Error(`"${v}" is not a number`); return v; };
 export default async ({ db }, { sql, unit = "" }) => {
   const rows = (await db.query(sql)).map((row) => Object.values(row));
-  return { unit, rows, most: Math.max(...rows.map((r) => r[1]), 1) };
+  const values = rows.map((r) => number(r[1])), least = Math.min(...values, 0);
+  return { unit, rows, least, most: Math.max(...values, least < 0 ? 0 : 1) };
 };
 ```
 
 # Code
 ```tsx
-export default function Bars({ rows, most, unit }) {
+export default function Bars({ rows, least, most, unit }) {
+  if (!rows.length) return <p>No rows</p>;
+  const share = (v) => `${(v / (most - least)) * 100}%`;  // below zero, a bar goes to the left
   return (
     <div className="bars">
-      {rows.map(([name, value]) => (
-        <div key={name}>
+      {rows.map(([name, value], i) => (
+        <div key={i}>
           <span>{name}</span>
-          <i style={{ width: `${(value / most) * 100}%` }} />
-          <b>{value.toLocaleString()}{unit}</b>
+          <i style={{ marginLeft: share(Math.min(value, 0) - least), width: share(Math.abs(value)) }} />
+          <b>{value === null ? "-" : `${value.toLocaleString()}${unit}`}</b>
         </div>
       ))}
     </div>

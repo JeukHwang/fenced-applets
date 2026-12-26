@@ -12,8 +12,8 @@ What is left, and what to order. Press + or - as things come and go. The mark on
 ```ts
 export default async ({ db }, { title = "" }) => ({
   title,
-  items: await db.query("SELECT id, name, unit, have, low, full FROM stock ORDER BY have > low, have / full, name"),
-  change: (id, by) => db.run("UPDATE stock SET have = max(0, have + ?) WHERE id = ?", [by, id]),
+  items: await db.query("SELECT id, name, coalesce(unit, '') AS unit, coalesce(have, 0) AS have, low, full, coalesce(coalesce(have, 0) <= low, 0) AS short FROM stock ORDER BY short DESC, coalesce(have, 0) / nullif(full, 0), name"),
+  change: (id, by) => db.run("UPDATE stock SET have = max(0, coalesce(have, 0) + ?) WHERE id = ?", [by, id]),
 });
 ```
 
@@ -23,21 +23,22 @@ import { useState } from "react";
 
 export default function Stock({ title, items, change }) {
   const [error, setError] = useState("");
-  const low = items.filter((i) => i.have <= i.low), by = (id, n) => change(id, n).catch((e) => setError(e.message));
+  const low = items.filter((i) => i.short), by = (id, n) => change(id, n).catch((e) => setError(e.message));
+  const share = (n, i) => `${i.full > 0 ? Math.min(n / i.full, 1) * 100 : 0}%`, missing = (i) => Math.ceil((i.full ?? 0) - i.have);
   return (
     <>
       <header><b>{title}</b><span>{low.length ? `${low.length} to order` : "Nothing to order"}</span></header>
       {error && <p className="applet-error">{error}</p>}
       {items.map((i) => (
-        <div key={i.id} className="item" data-low={i.have <= i.low}>
+        <div key={i.id} className="item" data-low={!!i.short}>
           <span>{i.name}</span>
-          <div className="bar"><i style={{ width: `${Math.min(i.have / i.full, 1) * 100}%` }} /><u style={{ left: `${(i.low / i.full) * 100}%` }} /></div>
+          <div className="bar"><i style={{ width: share(i.have, i) }} />{i.low !== null && i.full > 0 && <u style={{ left: share(i.low, i) }} />}</div>
           <b>{i.have.toLocaleString()} {i.unit}</b>
-          <em>{i.have <= i.low && "▲ Order"}</em>
+          <em>{!!i.short && "▲ Order"}</em>
           <span className="buttons"><button aria-label={`One less ${i.name}`} onClick={() => by(i.id, -1)}>−</button><button aria-label={`One more ${i.name}`} onClick={() => by(i.id, 1)}>+</button></span>
         </div>
       ))}
-      {low.length > 0 && <p className="order"><b>Order:</b> {low.map((i) => `${i.name} ${Math.ceil(i.full - i.have)} ${i.unit}`).join(", ")}</p>}
+      {low.length > 0 && <p className="order"><b>Order:</b> {low.map((i) => (missing(i) > 0 ? `${i.name} ${missing(i)} ${i.unit}`.trim() : i.name)).join(", ")}</p>}
     </>
   );
 }

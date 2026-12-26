@@ -202,6 +202,69 @@ const i = new Image(); i.src = "${url}/image"; set("worked: " + r.join()); }; re
   if (heard.length) console.log("     note: leaving made an empty connection (SECURITY.md, host names)");
 });
 
+const sees = (file) => until(`Obsidian sees ${file}`, () => page.evaluate((n) => !!window.app.vault.getFileByPath(n), file));
+/** A database of its own, made anew. */
+async function data(file, sql) { fs.mkdirSync(path.dirname(at(file)), { recursive: true }); fs.rmSync(at(file), { force: true }); change(file, sql); await sees(file); }
+let shows = 0;
+/** What an applet draws for a query, or its red message. */
+async function draws(component, sql, more = "") {
+  const f = await show(`Draws ${++shows}`, `component: ${component}\ndb: data/odd.sqlite\nsql: ${JSON.stringify(sql)}\n${more}`), root = f.locator("#root");
+  assert.doesNotMatch(await root.innerHTML(), /NaN|Infinity|undefined/, `${component}: ${sql}`); return { f, text: (await root.innerText()).replace(/\s+/g, " ") };
+}
+const odd = () => data("data/odd.sqlite", `CREATE TABLE p (id INTEGER PRIMARY KEY, value REAL); CREATE TABLE q (id INTEGER PRIMARY KEY, value REAL); INSERT INTO p VALUES (1, 5), (2, 6); INSERT INTO q VALUES (1, 50), (2, 60);
+CREATE TABLE month (m TEXT, "2024" REAL, "2025" REAL); INSERT INTO month VALUES ('Jan', 10, 30), ('Feb', 20, 40); CREATE TABLE big (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO big VALUES (9007199254740993, 'Big'), (9007199254740991, 'Largest safe');
+CREATE TABLE v (name TEXT, n); INSERT INTO v VALUES ('up', 15000), ('down', -8000), ('nothing', NULL); CREATE TABLE d (day TEXT, n REAL); INSERT INTO d VALUES ('2026-01-05', 100), ('2026-01-05 18:30:00', 50), ('2026-01-06T09:00', 7), (NULL, 9), ('2026-01-07', NULL)`);
+
+test("files: a new database makes the folders it is in, and so does a restored one", async () => {
+  const f = await show("Folders", "component: Contacts\ndb: new folder/한글/people.sqlite"); await f.getByText("Nobody here yet.").waitFor();
+  const add = async (name, box) => { await box.getByRole("form", { name: "New" }).getByLabel("Name").fill(name); await box.getByRole("button", { name: "Add" }).click(); await named(box, name); };
+  await add("Zoë", f); assert.equal(rows("new folder/한글/people.sqlite", "SELECT name FROM contact")[0].name, "Zoë");
+  fs.rmSync(at("new folder"), { recursive: true }); await until("Obsidian sees that it is gone", () => page.evaluate(() => !window.app.vault.getFolderByPath("new folder")));
+  await settings((tab) => tab.locator(".setting-item").filter({ hasText: "people.sqlite" }).getByText("Restore").first().click()); await until("it is back", () => fs.existsSync(at("new folder/한글/people.sqlite")));
+});
+test("queries: a value that would be moved, lost or rounded is an error, not a wrong picture", async () => {
+  await odd();
+  for (const [sql, says] of [['SELECT m, "2024", "2025" FROM month', 'The column "2024" would not stay in its place'], ["SELECT p.value, q.value FROM p JOIN q USING (id)", 'Two columns are named "value"'], ["SELECT id, name FROM big", '9007199254740993 in "id" is too big']])
+    for (const component of ["Table", "Trend"]) assert.match((await draws(component, sql)).text, new RegExp(says));
+  assert.match((await draws("Trend", 'SELECT m, "2024" AS "in 2024", "2025" AS "in 2025" FROM month')).text, /^Feb: in 2024 20, in 2025 40/);
+  assert.match((await draws("Table", "SELECT p.value AS a, q.value AS b FROM p JOIN q USING (id)")).text, /a b 5 50 6 60/);
+  assert.match((await draws("Table", "SELECT CAST(id AS TEXT) AS id, name FROM big ORDER BY big.id")).text, /9007199254740991 Largest safe 9007199254740993 Big/);
+  assert.match((await draws("Table", "SELECT id, 1e300 AS far, -5 AS less FROM big WHERE name <> 'Big'")).text, /9007199254740991 1e\+300 -5/);
+});
+test("names: a note with the applet's name does not hide the applet", async () => {
+  await odd(); const others = ["Table.md", "Home/table.md", "zz/Table.md"];
+  try {
+    for (const n of others) { fs.mkdirSync(path.dirname(at(n)), { recursive: true }); fs.writeFileSync(at(n), "# My table\nJust a note\n"); await sees(n); }
+    assert.match((await draws("Table", "SELECT name FROM big")).text, /2 rows/);
+    await open("E2E/By path.md", block("component: Home/table\ndb: data/odd.sqlite\nsql: SELECT 1")); await boxes().first().getByText("Home/table.md: no tsx block").waitFor();
+  } finally { for (const n of others) fs.rmSync(at(n), { force: true }); await until("they are gone", () => page.evaluate(() => !window.app.vault.getFileByPath("Table.md") && !window.app.vault.getFileByPath("zz/Table.md"))); }
+});
+test("applets: large and negative numbers stay inside the chart", async () => {
+  await odd();
+  const inSvg = async (f) => { await sleep(300); assert.deepEqual(await f.locator("svg").evaluate((svg) => { const s = svg.getBoundingClientRect(); return [...svg.querySelectorAll("text, path, circle")].filter((e) => { const r = e.getBoundingClientRect(); return r.left < s.left - 1 || r.right > s.right + 1 || r.top < s.top - 1 || r.bottom > s.bottom + 1; }).map((e) => e.outerHTML); }), []); };
+  const t = await draws("Trend", "SELECT name, n FROM v"); assert.match(t.text, /-10,000 0 10,000 20,000/); await inSvg(t.f);
+  await inSvg((await draws("Trend", "SELECT name, n * 1000 AS n FROM v")).f); await inSvg((await draws("Trend", "SELECT name, -5 AS n FROM v")).f); await inSvg((await draws("Trend", "SELECT name, 0 AS n FROM v")).f);
+  await inSvg((await draws("Scatter", "SELECT n AS a, n * 100 AS b FROM v")).f);
+  const b = await draws("Bars", "SELECT name, n FROM v"), [up, down, nothing] = await b.f.locator("i").evaluateAll((all) => all.map((e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right }; }));
+  assert.match(b.text, /up 15,000 down -8,000 nothing -/); assert.ok(Math.abs(down.right - up.left) < 1 && down.left < up.left && up.right > up.left, JSON.stringify({ up, down })); assert.equal(nothing.left, nothing.right);
+});
+test("applets: empty, missing and wrong values", async () => {
+  await odd(); const says = async (component, sql, want) => assert.match((await draws(component, sql)).text, want, `${component}: ${sql}`);
+  await says("Heatmap", "SELECT day, n FROM d", /^157 on 2 days/); await says("Heatmap", "SELECT 'Monday' AS day, 1 AS n", /"Monday" is not a day/);
+  await says("Bars", "SELECT name, n FROM v WHERE 0", /^No rows$/); await says("Bars", "SELECT name, 'x' AS n FROM v", /"x" is not a number/); await says("Trend", "SELECT name, 'x' AS n FROM v", /"x" is not a number/); await says("Scatter", "SELECT 'x' AS a, 1 AS b", /"x" is not a number/);
+  await says("Grid", "SELECT 'a' AS r, 'b' AS c, NULL AS n", /^No numbers yet b a/); await says("Grid", "SELECT 'a' AS r, 'b' AS c, 'A+' AS n", /"A\+" is not a number/);
+  await says("Flow", "SELECT 'Q1' AS step, 'a' AS name, 5 AS n UNION ALL SELECT 'Q1', 'b', -3", /cannot be less than 0/); await says("Flow", "SELECT 'Q1' AS step, 'a' AS name, 0 AS n UNION ALL SELECT 'Q1', 'b', NULL", /^Q1: 0/);
+  const task = (s) => `SELECT 'open' AS name, NULL AS team, '2026-01-01' AS start, NULL AS finish, 0 AS done UNION ALL SELECT 'late', 'x', '2026-01-01 10:00', '2026-01-09', 0.5 UNION ALL SELECT 'someday', 'x', NULL, NULL, NULL${s}`;
+  const { f, text } = await draws("Timeline", task("")); assert.match(text, /0 of 3 done, 1 late/); assert.match(text, /No group/); assert.equal(await f.locator("svg rect").count(), 3);
+  await says("Timeline", "SELECT 'a' AS name, 'x' AS team, NULL AS start, NULL AS finish, 0 AS done", /0 of 1 done/); await says("Timeline", "SELECT 'a' AS name, 'x' AS team, 'soon' AS start, NULL AS finish, 0 AS done", /"soon" is not a day/);
+});
+test("applets: Stock without all its numbers, and Board with cards in other stages", async () => {
+  await data("data/gaps.sqlite", "CREATE TABLE stock (id INTEGER PRIMARY KEY, name TEXT, unit TEXT, have REAL, low REAL, full REAL); INSERT INTO stock VALUES (1, 'Unknown', NULL, NULL, NULL, NULL), (2, 'Zero', 'kg', 0, 0, 0), (3, 'Milk', 'l', NULL, 2, 10); CREATE TABLE deal (id INTEGER PRIMARY KEY, title TEXT, note TEXT, value REAL, stage TEXT); INSERT INTO deal VALUES (1, 'Ann', '', 5, 'Lead'), (2, 'Bob', '', 5, 'Lost'), (3, 'Cy', '', 5, 'Lost'), (4, 'Di', '', 5, NULL)");
+  const f = await show("Gaps", "component: Stock\ndb: data/gaps.sqlite"); await f.getByText("2 to order").waitFor(); assert.doesNotMatch(await f.locator("#root").innerHTML(), /NaN|Infinity|null/); await f.getByText("Milk 10 l").waitFor();
+  await f.getByLabel("One more Unknown").click(); await until("counted from nothing", () => rows("data/gaps.sqlite", "SELECT have FROM stock WHERE id = 1")[0].have === 1);
+  const b = await show("Stages", "component: Board\ndb: data/gaps.sqlite\nstages: Lead, Won"); await b.getByText("Not shown: 2 in Lost, 1 in no stage").waitFor(); assert.equal(await b.locator("article").count(), 1);
+});
+
 fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(user, { recursive: true }); fs.cpSync(path.join(here, "example/vault"), vault, { recursive: true });
 fs.writeFileSync(path.join(user, "obsidian.json"), JSON.stringify({ vaults: { e2e0000000000001: { path: vault, ts: Date.now(), open: true } }, updateDisabled: true }));
 const results = []; let failed = 0;

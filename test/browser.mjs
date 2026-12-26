@@ -207,6 +207,13 @@ await step("two blocks that make the same database at the same time", async () =
   const same = "component: Coffee\ndb: both.sqlite"; await o.show("c", same); await o.show("d", same); await o.p.locator("#c > button").waitFor(); await o.p.locator("#d > button").click();
   for (const id of ["c", "d"]) await o.frame(id).getByText("One more cup").waitFor({ timeout: 5000 });
 });
+await step("a new database in a new folder, and an applet with the name of another note", async () => {
+  await o.p.evaluate(() => { const { disk } = window.o, all = [...disk]; disk.clear(); disk.set("Coffee.md", { path: "Coffee.md", extension: "md", data: "about coffee", mtime: 1 }); disk.set("x/Coffee.md", { ...all.find(([k]) => k === "Coffee.md")[1], path: "x/Coffee.md" }); for (const [k, f] of all) if (k !== "Coffee.md") disk.set(k, f); });
+  await o.allow("d", "component: Coffee\ndb: new/deep/coffee.sqlite"); await o.frame("d").getByText("One more cup").click(); await o.frame("d").locator("b").last().getByText("1", { exact: true }).waitFor(); assert.ok((await o.bytes("new/deep/coffee.sqlite")).length);
+});
+await step("SQL: columns that would be moved or lost, and numbers that would be rounded", async () => {
+  for (const [sql, want] of [['SELECT 5 AS a, 6 AS "2024"', /"2024" would not stay in its place/], ["SELECT 1 AS a, 2 AS a", /Two columns are named "a"/], ["SELECT 9007199254740993 AS id", /too big a number/], ["SELECT 9007199254740991 AS id, -1.5 AS b, NULL AS c, 'x' AS d", /^\[\{"id":9007199254740991,"b":-1.5,"c":null,"d":"x"\}\]$/], ["SELECT 1", /^\[\{"1":1\}\]$/]]) await go(sql, want);
+});
 await step("a block that failed tries again when the missing note appears", async () => {
   await o.show("d", "component: Later"); await o.p.waitForTimeout(200); assert.match(await o.say("d"), /No note named/);
   await o.p.evaluate((t) => window.o.create("Later.md", t), component({}, "", "export default () => <i>here now</i>")); await o.p.locator("#d > button").click(); await o.frame("d").getByText("here now").waitFor();

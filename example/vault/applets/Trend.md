@@ -10,10 +10,11 @@ Lines over time with an optional goal: visits, weight on the bar, sales, sleep. 
 ```
 
 ```ts
+const number = (v) => { if (v !== null && typeof v !== "number") throw new Error(`"${v}" is not a number`); return v; };
 export default async ({ db }, { sql, title = "", unit = "", goal }) => {
   const rows = await db.query(sql), [, ...names] = Object.keys(rows[0] ?? {});
   if (names.length > 4) throw new Error("At most four lines");
-  return { title, unit, goal, names, rows: rows.map((r) => Object.values(r)) };
+  return { title, unit, goal, names, rows: rows.map((r) => Object.values(r).map((v, i) => (i ? number(v) : v))) };
 };
 ```
 
@@ -21,20 +22,22 @@ export default async ({ db }, { sql, title = "", unit = "", goal }) => {
 ```tsx
 import { useState } from "react";
 
-const W = 720, H = 300, L = 44, R = 100, T = 12, B = 26;
+const W = 720, H = 300, R = 100, T = 12, B = 26;
 
 export default function Trend({ title, unit, goal, names, rows }) {
   const [on, setOn] = useState(null);
   if (!rows.length) return <p>No rows</p>;
-  const top = Math.max(...rows.flatMap((r) => r.slice(1)).filter((v) => v !== null), goal ?? 0, 1), p = 10 ** Math.floor(Math.log10(top / 4)), step = [1, 2, 5, 10].find((m) => m * p >= top / 4) * p, max = Math.ceil(top / step) * step;
-  const x = (i) => L + (i / Math.max(rows.length - 1, 1)) * (W - L - R), y = (v) => H - B - (v / max) * (H - T - B), at = on ?? rows.length - 1, every = Math.ceil(rows.length / 8);
+  const all = rows.flatMap((r) => r.slice(1)).filter((v) => v !== null), low = Math.min(...all, goal ?? 0, 0), top = Math.max(...all, goal ?? 0, low < 0 ? 0 : 1);
+  const p = 10 ** Math.floor(Math.log10((top - low) / 4)), step = [1, 2, 5, 10].find((m) => m * p >= (top - low) / 4) * p, min = Math.floor(low / step), max = Math.ceil(top / step);  // min and max count steps
+  const ticks = Array.from({ length: max - min + 1 }, (_, i) => (min + i) * step), L = Math.max(44, 12 + 7 * Math.max(...ticks.map((t) => t.toLocaleString().length)));
+  const x = (i) => L + (i / Math.max(rows.length - 1, 1)) * (W - L - R), y = (v) => H - B - ((v / step - min) / (max - min)) * (H - T - B), at = on ?? rows.length - 1, every = Math.ceil(rows.length / 8);
   const line = (j) => rows.map((r, i) => (r[j + 1] === null ? "" : `${i && rows[i - 1][j + 1] !== null ? "L" : "M"}${x(i)},${y(r[j + 1])}`)).join("");
   const labels = names.map((name, j) => ({ name, j, v: rows.at(-1)[j + 1] })).filter((l) => l.v !== null);
   return (
     <>
       <header><b>{title}</b><span>{rows[at][0]}: {names.map((n, j) => `${n} ${rows[at][j + 1]?.toLocaleString() ?? "-"}${unit}`).join(", ")}</span></header>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title} onPointerLeave={() => setOn(null)} onPointerMove={(e) => { const b = e.currentTarget.getBoundingClientRect(), i = Math.round((((e.clientX - b.left) / b.width) * W - L) / (W - L - R) * (rows.length - 1)); setOn(Math.min(Math.max(i, 0), rows.length - 1)); }}>
-        {Array.from({ length: Math.round(max / step) + 1 }, (_, i) => i * step).map((t) => <g key={t}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} className="grid" /><text x={L - 8} y={y(t) + 4} textAnchor="end">{t.toLocaleString()}</text></g>)}
+        {ticks.map((t) => <g key={t}><line x1={L} x2={W - R} y1={y(t)} y2={y(t)} className="grid" /><text x={L - 8} y={y(t) + 4} textAnchor="end">{t.toLocaleString()}</text></g>)}
         {rows.map((r, i) => i % every === 0 && <text key={i} x={x(i)} y={H - 6} textAnchor="middle">{r[0]}</text>)}
         {goal !== undefined && <><line x1={L} x2={W - R} y1={y(goal)} y2={y(goal)} className="goal" /><text x={W - R + 12} y={y(goal) + 4}>Goal {goal.toLocaleString()}</text></>}
         {on !== null && <line x1={x(on)} x2={x(on)} y1={T} y2={H - B} className="cross" />}

@@ -1,5 +1,5 @@
 # Purpose
-Cards in columns, for anything that moves through stages: sales, job applications, articles, repairs. Drag a card, or use its arrows. `stages` is the columns, in order, with commas between.
+Cards in columns, for anything that moves through stages: sales, job applications, articles, repairs. Drag a card, or use its arrows. `stages` is the columns, in order, with commas between. Cards in any other stage are counted below the board.
 
 # Manifest
 ```json
@@ -26,6 +26,7 @@ import { useState } from "react";
 export default function Board({ title, unit, stages, deals, move, add }) {
   const [text, setText] = useState(""), [over, setOver] = useState(""), [error, setError] = useState("");
   const failed = (e) => setError(e.message), sum = (list) => list.reduce((a, d) => a + (d.value ?? 0), 0);
+  const others = Object.entries(Object.groupBy(deals.filter((d) => !stages.includes(d.stage)), (d) => d.stage || "no stage")).map(([stage, list]) => `${list.length} in ${stage}`);
   return (
     <>
       <header>
@@ -54,6 +55,7 @@ export default function Board({ title, unit, stages, deals, move, add }) {
           );
         })}
       </div>
+      {others.length > 0 && <p className="others">Not shown: {others.join(", ")}</p>}
     </>
   );
 }
@@ -64,6 +66,7 @@ header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content:
 header span { color: var(--text-muted); font-size: .85em; font-variant-numeric: tabular-nums; }
 svg { display: block; width: 100%; height: auto; }
 svg text { font-size: 12px; fill: var(--text-muted); font-variant-numeric: tabular-nums; }
+.others { margin: .6em 0 0; color: var(--text-muted); font-size: .85em; }
 .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(10em, 1fr); gap: .6em; overflow-x: auto; }
 section { background: var(--background-secondary); border-radius: 8px; padding: .6em; outline: 2px solid transparent; }
 section[data-over=true] { outline-color: var(--interactive-accent); }

@@ -10,8 +10,10 @@ Show how a whole is split, and how the split changes from step to step: money ov
 ```
 
 ```ts
+const number = (v) => { if (v !== null && typeof v !== "number") throw new Error(`"${v}" is not a number`); return v; };
 export default async ({ db }, { sql, title = "", unit = "" }) => {
   const rows = (await db.query(sql)).map((row) => Object.values(row)), pick = (i) => [...new Set(rows.map((r) => r[i]))];
+  if (rows.some((r) => number(r[2]) < 0)) throw new Error("A part of a whole cannot be less than 0");
   const names = pick(1);
   if (names.length > 6) throw new Error(`${names.length} names. Group the small ones as "Other" in the query: six is the most`);
   const steps = pick(0).map((step) => {

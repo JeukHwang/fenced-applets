@@ -10,10 +10,11 @@ A shaded table, darker where the number is bigger: busy hours, grades by student
 ```
 
 ```ts
+const number = (v) => { if (v !== null && typeof v !== "number") throw new Error(`"${v}" is not a number`); return v; };
 export default async ({ db }, { sql, title = "", unit = "" }) => {
   const cells = (await db.query(sql)).map((row) => Object.values(row)), pick = (i) => [...new Set(cells.map((c) => c[i]))];
-  const values = cells.map((c) => c[2]).filter((v) => v !== null), columns = pick(1);
-  return { title, unit, columns, least: Math.min(...values), most: Math.max(...values), rows: pick(0).map((name) => ({ name, values: columns.map((c) => cells.find((x) => x[0] === name && x[1] === c)?.[2] ?? null) })) };
+  const values = cells.map((c) => number(c[2])).filter((v) => v !== null), columns = pick(1);
+  return { title, unit, columns, least: values.length ? Math.min(...values) : null, most: values.length ? Math.max(...values) : null, rows: pick(0).map((name) => ({ name, values: columns.map((c) => cells.find((x) => x[0] === name && x[1] === c)?.[2] ?? null) })) };
 };
 ```
 
@@ -25,7 +26,7 @@ export default function Grid({ title, unit, columns, rows, least, most }) {
   const [name, column] = rows.flatMap((r) => r.values.map((v, i) => [r.name, columns[i], v])).reduce((a, b) => ((b[2] ?? -Infinity) > (a[2] ?? -Infinity) ? b : a));
   return (
     <>
-      <header><b>{title}</b><span>Most: {name}, {column} ({most.toLocaleString()}{unit})</span></header>
+      <header><b>{title}</b><span>{most === null ? "No numbers yet" : `Most: ${name}, ${column} (${most.toLocaleString()}${unit})`}</span></header>
       <div className="scroll">
         <table>
           <thead><tr><th />{columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
