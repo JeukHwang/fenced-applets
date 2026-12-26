@@ -38,7 +38,7 @@ It sets up the plugin, makes the app and tells you which note to open. You turn 
 | **[Grid](example/vault/applets/Grid.md)**: busy hours, grades, returning customers<br>![Guests by weekday and hour, darker where busier](docs/gallery/grid.png) | **[Stock](example/vault/applets/Stock.md)**: kitchens, shops, labs<br>![What is left, with a mark where to order](docs/gallery/stock.png) |
 | **[Cards](example/vault/applets/Cards.md)**: languages, medicine, law<br>![A flashcard with four answers](docs/gallery/cards.png) | **[Heatmap](example/vault/applets/Heatmap.md)**: writing, practice, habits<br>![A year of days, darker where more was written](docs/gallery/heatmap.png) |
 
-The picture at the top is [Flow](example/vault/applets/Flow.md). There is also a plain [Table](example/vault/applets/Table.md), [Bars](example/vault/applets/Bars.md) and a [Todo](example/vault/applets/Todo.md) list. All the data is made up, and the pictures were taken in the plugin's test page, not in Obsidian.
+The picture at the top is [Flow](example/vault/applets/Flow.md). There is also a plain [Table](example/vault/applets/Table.md), [Bars](example/vault/applets/Bars.md) and [a list of things to do](example/vault/applets). All the data is made up, and the pictures were taken in the plugin's test page, not in Obsidian.
 
 **See them live:** [download this repository](https://github.com/JeukHwang/fenced-applets/archive/refs/heads/main.zip), unzip it, and in Obsidian choose **Open folder as vault** → `example/vault`. Trust the vault when Obsidian asks (the plugin is inside), then press **Allow** on any block. Your own vault is not touched.
 
@@ -109,6 +109,6 @@ For example: Bases for the list of client notes, and an applet under it for the 
 
 ## Without an agent
 
-Put `main.js`, `manifest.json` and `styles.css` in `<vault>/.obsidian/plugins/fenced-applets/`, restart Obsidian, and turn on **Fenced Applets** in Settings → Community plugins. Then copy a note from [`example/vault/applets/`](example/vault/applets) and its block from [`Gallery.md`](example/vault/Gallery.md).
+Put `main.js`, `manifest.json` and `styles.css` in the folder `.obsidian/plugins/fenced-applets/` of your vault, restart Obsidian, and turn on **Fenced Applets** in Settings → Community plugins. Then copy a note from [`example/vault/applets/`](example/vault/applets) and its block from [`Gallery.md`](example/vault/Gallery.md).
 
 How an app is written: [`docs/for-agents.md`](docs/for-agents.md). How this plugin is built: [`AGENTS.md`](AGENTS.md#changing-the-plugin). Both are for people too.
