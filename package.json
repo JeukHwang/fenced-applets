@@ -1,6 +1,6 @@
 {
   "name": "fenced-applets",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -9,6 +9,7 @@
     "check": "tsc -p .",
     "lint": "eslint src manifest.json LICENSE",
     "test": "node --test test/note.test.ts && node test/browser.mjs",
+    "e2e": "node build.mjs && node test/e2e.mjs",
     "shots": "node docs/shots.mjs"
   },
   "devDependencies": {

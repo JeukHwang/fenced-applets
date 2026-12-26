@@ -84,6 +84,13 @@ title: Guests by hour
 sql: SELECT day, hour, guests FROM hour ORDER BY id
 ```
 
+## A list to add to and change
+```applet
+component: Contacts
+db: data/demo.sqlite
+title: People to call
+```
+
 ## A to-do list
 ```applet
 component: Todo

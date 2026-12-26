@@ -1,3 +1,4 @@
+html { scrollbar-width: none; }  /* the frame is as tall as its content. A bar would make a picture narrower, so shorter, and then stay */
 html, body { margin: 0; background: transparent; overflow-x: hidden; }
 #root { display: flow-root; padding: 1px; }
 * { box-sizing: border-box; }

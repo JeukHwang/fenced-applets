@@ -200,7 +200,8 @@ react-dom/cjs/react-dom-client.production.js:
    * LICENSE file in the root directory of this source tree.
    *)
 */
-`;var Fl=`html, body { margin: 0; background: transparent; overflow-x: hidden; }
+`;var Fl=`html { scrollbar-width: none; }  /* the frame is as tall as its content. A bar would make a picture narrower, so shorter, and then stay */
+html, body { margin: 0; background: transparent; overflow-x: hidden; }
 #root { display: flow-root; padding: 1px; }
 * { box-sizing: border-box; }
 button, input, select, textarea { font: inherit; font-size: .9em; color: inherit; border: 1px solid var(--background-modifier-border); border-radius: var(--input-radius, 5px); padding: .3em .7em; background: var(--background-modifier-form-field); }

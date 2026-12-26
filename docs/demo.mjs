@@ -43,6 +43,10 @@ table("stock", "name TEXT, unit TEXT, have REAL, low REAL, full REAL", [
 
 table("visit", "month TEXT, search INTEGER, newsletter INTEGER, social INTEGER", ["May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr"].map((m, i) => [m, Math.round(near(2100 + i * 470, 500)), Math.round(near(1500 + i * 190, 260)), Math.round(near(2300 - i * 110, 420))]));
 
+table("contact", "name TEXT, email TEXT, note TEXT", [
+  ["Ada Moreau", "ada@example.com", "Printer, fast"], ["Ben Okafor", "ben@example.com", "Van on Fridays"], ["Chiara Lund", "chiara@example.com", "Prefers calls"], ["Dev Patel", "dev@example.com", "Photos"],
+]);
+
 const DAYS = { Mon: 0.5, Tue: 0.55, Wed: 0.65, Thu: 0.75, Fri: 1.05, Sat: 1.3, Sun: 1.1 };
 table("hour", "day TEXT, hour TEXT, guests INTEGER", Object.entries(DAYS).flatMap(([day, k]) => Array.from({ length: 12 }, (_, i) => { const h = 11 + i, busy = 42 * Math.exp(-((h - 12.7) ** 2) / 2.2) + 58 * Math.exp(-((h - 19.2) ** 2) / 3) + 5; return [day, String(h), Math.max(0, Math.round(near(busy * k, 7)))]; })));
 

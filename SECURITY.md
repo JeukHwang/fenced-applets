@@ -23,10 +23,10 @@ You trust this plugin: Obsidian gives every plugin full access. You do not have 
 - **Code in a note it may write.** If another plugin runs code from notes (Dataview JS, Templater), an applet that can write a note can leave code there for it. Give write access to a note only to an applet you would trust with that.
 - **An endless loop.** It freezes Obsidian. SQL is the exception: it is stopped after 10 seconds.
 - **Fooling you.** An applet can draw anything inside its own box. Never type a password into one.
-- **Host names, maybe.** A browser may look up or connect to a host before it asks the page policy. In full Chrome (not in the headless build the test uses) an applet that tried to open another address was refused and sent nothing, but the empty connection to that host was made. A host name can carry a few letters out. Whether Obsidian's own Electron does this, and what `preconnect` and `dns-prefetch` links do, is not known.
+- **Host names, maybe.** A browser may look up or connect to a host before it asks the page policy. In full Chrome (not in the headless build the test uses) an applet that tried to open another address was refused and sent nothing, but the empty connection to that host was made. A host name can carry a few letters out. In Obsidian 1.16.2 on Linux, `test/e2e.mjs` did not see that connection when an applet set `location`. Other ways, other systems, and what `preconnect` and `dns-prefetch` links do, are not known.
 - **Bugs in Chromium's sandbox.** Keep Obsidian up to date.
 
-These checks ran in Chromium with a stand-in for Obsidian, not in Obsidian's own Electron or on a phone.
+These checks ran in Chromium with a stand-in for Obsidian. `test/e2e.mjs` repeats a few of them in the real app. None ran on a phone.
 
 ## Report a problem
 

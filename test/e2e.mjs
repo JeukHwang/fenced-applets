@@ -1,0 +1,211 @@
+// The plugin in the real Obsidian app: opens a copy of example/vault, uses it as a person would, and checks the files on disk.
+//   npm run e2e                    all tests
+//   npm run e2e -- crud settings   only tests whose name has one of these words
+//   npm run e2e -- --keep          leave Obsidian open at the end
+// OBSIDIAN is the path of the app if it is not in the usual place. Your own Obsidian and vaults are not touched: this one has its own settings folder.
+// Results: test/out/e2e/report.json, report.md and pictures. The vault that was used is left in test/out/e2e/vault.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import initSqlJs from "sql.js";
+
+const here = fileURLToPath(new URL("../", import.meta.url)), out = path.join(here, "test/out/e2e"), vault = path.join(out, "vault"), user = path.join(out, "user");
+const flags = process.argv.slice(2).filter((a) => a.startsWith("--")), words = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+const APP = process.env.OBSIDIAN ?? { darwin: "/Applications/Obsidian.app/Contents/MacOS/Obsidian", win32: path.join(process.env.LOCALAPPDATA ?? "", "Programs/Obsidian/Obsidian.exe") }[process.platform] ?? "/opt/Obsidian/obsidian";
+if (!fs.existsSync(APP)) { console.error(`Obsidian is not at ${APP}. Set OBSIDIAN to its path.`); process.exit(2); }
+
+const S = await initSqlJs(), at = (file) => path.join(vault, file), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const rows = (file, sql, values = []) => { const db = new S.Database(fs.readFileSync(at(file))), s = db.prepare(sql), all = []; s.bind(values); while (s.step()) all.push(s.getAsObject()); db.close(); return all; };
+/** Another program changes the database. `how`: in place, or as a new file renamed over the old one. */
+function change(file, sql, how = "place") {
+  const db = new S.Database(fs.existsSync(at(file)) ? fs.readFileSync(at(file)) : undefined); db.exec(sql);
+  const to = how === "replace" ? at(`${file}.tmp`) : at(file); fs.writeFileSync(to, db.export()); if (how === "replace") fs.renameSync(to, at(file)); db.close();
+}
+async function until(what, test, ms = 15000) { const end = Date.now() + ms; let last; while (Date.now() < end) { try { if (await test()) return; } catch (e) { last = e; } await sleep(100); } throw new Error(`Waited ${ms / 1000} s: ${what}${last ? ` (${last.message.split("\n")[0]})` : ""}`); }
+
+let app, browser, page, version = "";
+async function start() {
+  const port = await new Promise((yes) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => yes(port)); }); });
+  app = spawn(APP, [`--remote-debugging-port=${port}`, `--user-data-dir=${user}`, ...(process.platform === "linux" ? ["--no-sandbox"] : [])], { stdio: "ignore" });
+  await until("Obsidian starts", async () => (browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)), 60000);
+  await until("the vault opens", async () => { page = browser.contexts()[0].pages().find((p) => p.url().startsWith("app://obsidian.md")); return page && (await page.evaluate(() => !!window.app?.workspace?.layoutReady)); }, 60000);
+  page.setDefaultTimeout(15000);
+  page.on("pageerror", (e) => { if (/fenced-applets/.test(e.stack ?? "")) problems.push(e.message); });
+}
+async function stop() {
+  const ended = new Promise((r) => app.once("exit", r));
+  await page.evaluate(() => window.close()).catch(() => {});
+  if (await Promise.race([ended.then(() => false), sleep(5000).then(() => true)])) app.kill();
+  await Promise.race([ended, sleep(5000)]); await browser.close().catch(() => {});
+}
+
+const problems = [], F = "```";
+/** Open a note in reading view. With `text`, write it first. */
+async function open(note, text, mode = "preview") {
+  if (text !== undefined) { fs.mkdirSync(path.dirname(at(note)), { recursive: true }); fs.writeFileSync(at(note), text); await until(`Obsidian sees ${note}`, () => page.evaluate((n) => !!window.app.vault.getFileByPath(n), note)); }
+  await page.evaluate(async ([n, m]) => { const { workspace, vault } = window.app; await workspace.getLeaf(false).openFile(vault.getFileByPath(n), { state: { mode: m, source: false } }); }, [note, mode]);
+  await until(`${note} is open`, () => page.evaluate((n) => window.app.workspace.getActiveFile()?.path === n, note));
+}
+const block = (body) => `${F}applet\n${body}\n${F}\n`;
+const boxes = () => page.locator(".workspace-leaf.mod-active .markdown-preview-view .block-language-applet, .workspace-leaf.mod-active .markdown-source-view .block-language-applet").filter({ visible: true });
+const inside = (box = boxes().first()) => box.locator("iframe.fenced-applet-frame").contentFrame().locator("iframe").contentFrame();
+async function allow(box = boxes().first()) { await box.locator("button.mod-cta, iframe").first().waitFor({ state: "attached" }); if (await box.locator("button.mod-cta").count()) await box.locator("button.mod-cta").click(); await box.locator("iframe").waitFor({ state: "attached" }); return inside(box); }
+/** A note of its own with one block, allowed and drawn. */
+async function show(name, body, before = "", after = "") { await open(`E2E/${name}.md`, `${before}${block(body)}${after}`); const f = await allow(); await f.locator("#root > *").first().waitFor(); return f; }
+const scroller = ".workspace-leaf.mod-active .markdown-preview-view";
+const scroll = (to) => page.evaluate(([s, y]) => { document.querySelector(s).scrollTop = y; }, [scroller, to]);
+async function settings(work) {
+  await page.evaluate(() => { window.app.setting.open(); window.app.setting.openTabById("fenced-applets"); });
+  let tab;  // since 1.16 the settings may be a window of their own
+  await until("the settings open", async () => { for (const p of browser.contexts()[0].pages()) { const t = p.locator(".vertical-tab-content").last(); if (await t.getByText("Update applets by themselves").isVisible().catch(() => false)) return (tab = t); } });
+  try { return await work(tab); } finally { await page.evaluate(() => window.app.setting.close()); }
+}
+const row = (tab, name) => tab.locator(".setting-item").filter({ hasText: name });
+
+/** Nothing is cut off, and no scroll bar takes room. */
+async function fits(box = boxes().first()) { await until("the block is as tall as its content", () => inside(box).locator("html").evaluate((e) => e.scrollHeight <= window.innerHeight + 1 && e.clientWidth === window.innerWidth)); }
+
+const tests = [];
+const test = (name, run) => tests.push({ name, run });
+
+test("the plugin is on, and is this build", async () => {
+  const got = await page.evaluate(() => { const p = window.app.plugins.plugins["fenced-applets"]; return p && p.manifest.version; });
+  assert.equal(got, JSON.parse(fs.readFileSync(path.join(here, "manifest.json"), "utf8")).version);
+});
+
+test("gallery: every block asks, then draws, and is still there after scrolling", async () => {
+  const wanted = [...fs.readFileSync(at("Gallery.md"), "utf8").matchAll(/^component: (\w+)$/gm)].map((m) => m[1]), seen = new Map();
+  await open("Gallery.md");
+  const pass = async (round) => {
+    const height = () => page.evaluate((s) => document.querySelector(s).scrollHeight, scroller);
+    for (let y = 0; y < (await height()); y += 350) {
+      await scroll(y); await sleep(250);
+      for (const box of await boxes().all()) {
+        if (await box.locator("button.mod-cta").count().catch(() => 0)) await box.locator("button.mod-cta").click().catch(() => {});
+        if (await box.locator("iframe").count().catch(() => 0)) {
+          const root = inside(box).locator("#root");
+          await root.locator(":scope > *").first().waitFor({ timeout: 8000 }).catch(() => {});
+          const text = await root.innerText({ timeout: 2000 }).catch(() => ""), error = await inside(box).locator(".applet-error").count().catch(() => 0);
+          if (text) await fits(box);
+          if (text) seen.set(`${round}:${text.split("\n")[0]}`, error);
+        }
+      }
+    }
+  };
+  await pass(1); await scroll(0); await sleep(500); await pass(2);
+  const drawn = (round) => [...seen.keys()].filter((k) => k.startsWith(`${round}:`)).length;
+  assert.ok(drawn(1) >= wanted.length, `${drawn(1)} of ${wanted.length} drew the first time`); assert.ok(drawn(2) >= wanted.length, `${drawn(2)} of ${wanted.length} drew after scrolling`);
+  assert.deepEqual([...seen].filter(([, e]) => e).map(([k]) => k), []);
+});
+
+const CONTACTS = "component: Contacts\ndb: data/crud.sqlite\ntitle: Test people", crud = (sql, v) => rows("data/crud.sqlite", sql, v);
+const fill = async (f, form, values) => { for (const [k, v] of Object.entries(values)) await f.getByRole("form", { name: form }).getByLabel(k, { exact: true }).fill(v); };
+test("crud: create", async () => {
+  fs.rmSync(at("data/crud.sqlite"), { force: true });
+  const f = await show("Crud", CONTACTS); await f.getByText("Nobody here yet.").waitFor(); assert.ok(fs.existsSync(at("data/crud.sqlite")), "the database is made");
+  for (const [Name, Email, Note] of [["Zoe", "zoe@example.com", "first"], ["김하늘", "sky@example.com", "한글, 😀"], ["Robert'); DROP TABLE contact;--", "", "quotes \" and '"]]) { await fill(f, "New", { Name, Email, Note }); await f.getByRole("button", { name: "Add" }).click(); await f.locator(".row b", { hasText: Name }).waitFor(); }
+  assert.deepEqual(crud("SELECT name, note FROM contact ORDER BY id"), [{ name: "Zoe", note: "first" }, { name: "김하늘", note: "한글, 😀" }, { name: "Robert'); DROP TABLE contact;--", note: "quotes \" and '" }]);
+});
+test("crud: read and search", async () => {
+  const f = await show("Crud", CONTACTS); await f.getByText("3 of 3").waitFor();
+  await f.getByPlaceholder("Search").fill("하늘"); await f.getByText("1 of 3").waitFor(); assert.equal(await f.locator(".row[data-id]").count(), 1);
+  await f.getByPlaceholder("Search").fill(""); await f.getByText("3 of 3").waitFor();
+});
+test("crud: update, and cancel changes nothing", async () => {
+  const f = await show("Crud", CONTACTS);
+  await f.getByLabel("Change Zoe").click(); await fill(f, "Edit Zoe", { Name: "nobody" }); await f.getByRole("button", { name: "Cancel" }).click(); await f.locator(".row b", { hasText: "Zoe" }).waitFor();
+  await f.getByLabel("Change Zoe").click(); await fill(f, "Edit Zoe", { Name: "Zoë Quinn", Email: "zoe@example.org" }); await f.getByRole("button", { name: "Save" }).click(); await f.locator(".row b", { hasText: "Zoë Quinn" }).waitFor();
+  assert.deepEqual(crud("SELECT name, email, note FROM contact WHERE id = 1"), [{ name: "Zoë Quinn", email: "zoe@example.org", note: "first" }]); assert.equal(crud("SELECT id FROM contact").length, 3);
+});
+test("crud: delete asks first, and removes one row", async () => {
+  const f = await show("Crud", CONTACTS);
+  await f.getByLabel("Delete Robert").click(); await f.getByRole("button", { name: "Keep" }).click(); assert.equal(crud("SELECT id FROM contact").length, 3);
+  await f.getByLabel("Delete Robert").click(); await f.getByRole("button", { name: "Delete for good" }).click(); await f.getByText("2 of 2").waitFor(); assert.deepEqual(crud("SELECT id FROM contact ORDER BY id").map((r) => r.id), [1, 2]);
+});
+test("crud: still there after Obsidian restarts, without asking again", async () => {
+  await stop(); await start(); await open("E2E/Crud.md"); await boxes().first().locator("iframe").waitFor({ state: "attached" });
+  await inside().getByText("Zoë Quinn").waitFor(); assert.equal(await boxes().first().locator("button.mod-cta").count(), 0);
+});
+
+test("markdown: an applet reads and changes a note, and keeps its properties", async () => {
+  fs.writeFileSync(at("E2E/Target.md"), "---\ntitle: Old\nkeep: yes\n---\nbody one\n");
+  fs.writeFileSync(at("applets/E2ENote.md"), `# Purpose\nx\n# Manifest\n${F}json\n{ "files": { "note": { "type": "md", "access": "write" } } }\n${F}\n# Code\n${F}tsx\nexport default ({ note }) => <><i>{note.properties.title}|{note.text.trim()}</i><button onClick={() => note.set({ title: "New" })}>set</button><button onClick={() => note.write("body two\\n")}>write</button></>;\n${F}\n`);
+  await until("Obsidian sees the notes", () => page.evaluate(() => !!window.app.vault.getFileByPath("applets/E2ENote.md") && !!window.app.vault.getFileByPath("E2E/Target.md")));
+  const f = await show("Note", "component: E2ENote\nnote: E2E/Target.md"); await f.getByText("Old|body one").waitFor();
+  await f.getByText("set", { exact: true }).click(); await f.getByText("New|body one").waitFor(); await f.getByText("write", { exact: true }).click(); await f.getByText("New|body two").waitFor();
+  assert.match(fs.readFileSync(at("E2E/Target.md"), "utf8"), /^---\ntitle: New\nkeep: yes\n---\nbody two\n$/);
+});
+
+const live = async () => { fs.rmSync(at("data/live.sqlite"), { force: true }); change("data/live.sqlite", "CREATE TABLE contact (id INTEGER PRIMARY KEY, name TEXT, email TEXT, note TEXT); INSERT INTO contact (name) VALUES ('one')"); await until("Obsidian sees the database", () => page.evaluate(() => !!window.app.vault.getFileByPath("data/live.sqlite"))); return show("Live", "component: Contacts\ndb: data/live.sqlite"); };
+const named = (f, name) => f.locator(".row b", { hasText: new RegExp(`^${name}$`) }).waitFor();
+test("updates: another program changes the file, and the block follows", async () => {
+  const f = await live(); await named(f, "one"); await f.getByRole("form", { name: "New" }).getByLabel("Note").fill("typing");
+  change("data/live.sqlite", "UPDATE contact SET name = 'two'"); await named(f, "two"); assert.equal(await f.getByRole("form", { name: "New" }).getByLabel("Note").inputValue(), "typing");
+  change("data/live.sqlite", "UPDATE contact SET name = 'three'", "replace"); await named(f, "three");
+  fs.writeFileSync(at("data/live.sqlite-wal"), "busy"); change("data/live.sqlite", "UPDATE contact SET name = 'four'"); await sleep(4000); await named(f, "three"); fs.rmSync(at("data/live.sqlite-wal")); await named(f, "four");
+});
+test("settings: a Reload button for all files, and for one", async () => {
+  const f = await live(), bar = boxes().first().locator(".fenced-applet-changed"), auto = (tab) => row(tab, "Update applets by themselves").locator(".checkbox-container");
+  await settings((tab) => auto(tab).click()); change("data/live.sqlite", "UPDATE contact SET name = 'two'"); await bar.getByText("data/live.sqlite changed.").waitFor(); await named(f, "one"); await bar.getByText("Reload").click(); await named(f, "two"); assert.equal(await bar.count(), 0);
+  await settings((tab) => row(tab, "data/live.sqlite").locator("select").first().selectOption("auto")); change("data/live.sqlite", "UPDATE contact SET name = 'three'"); await named(f, "three");
+  await settings(async (tab) => { await auto(tab).click(); await row(tab, "data/live.sqlite").locator("select").first().selectOption("default"); });
+  assert.deepEqual(JSON.parse(fs.readFileSync(at(".obsidian/plugins/fenced-applets/data.json"), "utf8")), { auto: true, files: {} });
+});
+test("settings: revoke asks again", async () => {
+  await live(); await settings((tab) => tab.locator(".setting-item").filter({ hasText: "data/live.sqlite (write)" }).getByText("Revoke").click());
+  await boxes().first().getByText("to use:").waitFor(); assert.equal(await boxes().first().locator("iframe").count(), 0);
+});
+test("settings: restore a database from before a change", async () => {
+  const f = await live(); await f.getByLabel("Delete one").click(); await f.getByRole("button", { name: "Delete for good" }).click(); await f.getByText("Nobody here yet.").waitFor();
+  await settings((tab) => tab.locator(".setting-item").filter({ hasText: "data/live.sqlite" }).getByText("Restore").first().click()); await until("the row is back", () => rows("data/live.sqlite", "SELECT name FROM contact")[0]?.name === "one"); await named(f, "one");
+});
+
+test("scrolling: a block far down a long note comes back each time", async () => {
+  const filler = Array.from({ length: 150 }, (_, i) => `Line ${i}\n\n`).join(""), f = await show("Long", "component: Contacts\ndb: data/demo.sqlite", "", filler); await named(f, "Ada Moreau");
+  const height = await boxes().first().locator("iframe").evaluate((e) => e.offsetHeight);
+  for (let i = 0; i < 3; i++) { await scroll(1e6); await until("it is out of the page", async () => (await boxes().count()) === 0); await scroll(0); await named(inside(), "Ada Moreau"); }
+  await sleep(300); await fits(); assert.equal(await boxes().first().locator("iframe").evaluate((e) => e.offsetHeight), height);
+});
+test("live preview: the block draws while editing", async () => {
+  await open("E2E/Edit.md", `Some text\n\n${block("component: Table\ndb: data/demo.sqlite\nsql: SELECT name FROM contact")}\n`, "source"); const f = await allow(); await f.getByText("4 rows").waitFor();
+});
+test("errors: say what is wrong, and heal when the note appears", async () => {
+  await open("E2E/Error.md", block("component: E2ELater")); await boxes().first().getByText('No note named "E2ELater"').waitFor();
+  fs.writeFileSync(at("applets/E2ELater.md"), `# Manifest\n${F}json\n{}\n${F}\n# Code\n${F}tsx\nexport default () => <i>here now</i>;\n${F}\n`); const f = await allow(); await f.getByText("here now").waitFor();
+});
+test("sandbox: no file that was not named, no write to a read-only file, nothing gets out", async () => {
+  const heard = [], server = net.createServer((s) => { heard.push("connection"); s.on("data", (d) => heard.push(d.toString("latin1").split("\r\n")[0])); s.on("error", () => {}); }); await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  fs.writeFileSync(at("applets/E2EEvil.md"), `# Manifest\n${F}json\n{ "files": { "db": { "type": "sqlite", "access": "read" } } }\n${F}\n# Code\n${F}tsx\nimport { useState } from "react";\nexport default ({ db }) => { const [s, set] = useState("-"); const go = async () => { const r = [], t = async (n, f) => { try { await f(); r.push(n); } catch {} };
+await t("write", () => db.run("DELETE FROM contact")); await t("fetch", () => fetch("${url}/fetch")); await t("node", () => window.require("fs")); await t("obsidian", () => window.top.app.vault); await t("storage", () => localStorage.length); await t("eval", () => eval("1"));
+const i = new Image(); i.src = "${url}/image"; set("worked: " + r.join()); }; return <><p>{s}</p><button onClick={go}>try</button><button onClick={() => { location.href = "${url}/?secret"; }}>leave</button></>; };\n${F}\n`);
+  await until("Obsidian sees it", () => page.evaluate(() => !!window.app.vault.getFileByPath("applets/E2EEvil.md")));
+  const before = rows("data/demo.sqlite", "SELECT count(*) AS n FROM contact")[0].n, f = await show("Evil", "component: E2EEvil\ndb: data/demo.sqlite");
+  await f.getByText("try").click(); await f.getByText("worked:", { exact: true }).waitFor(); await sleep(500); assert.deepEqual(heard, []); assert.equal(rows("data/demo.sqlite", "SELECT count(*) AS n FROM contact")[0].n, before);
+  await f.getByText("leave").click(); await sleep(1500); server.close(); assert.deepEqual(heard.filter((h) => h !== "connection"), [], "data got out");
+  if (heard.length) console.log("     note: leaving made an empty connection (SECURITY.md, host names)");
+});
+
+fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(user, { recursive: true }); fs.cpSync(path.join(here, "example/vault"), vault, { recursive: true });
+fs.writeFileSync(path.join(user, "obsidian.json"), JSON.stringify({ vaults: { e2e0000000000001: { path: vault, ts: Date.now(), open: true } }, updateDisabled: true }));
+const results = []; let failed = 0;
+process.on("exit", () => { if (!flags.includes("--keep")) app?.kill(); });
+await start(); version = await page.title().then((t) => /Obsidian (\S+)$/.exec(t)?.[1] ?? "");
+await page.getByText("Trust author and enable plugins").click(); await until("the plugin starts", () => page.evaluate(() => !!window.app.plugins.plugins["fenced-applets"])); await page.keyboard.press("Escape"); await page.evaluate(() => window.app.setting.close());
+console.log(`Obsidian ${version}`);
+for (const { name, run } of tests) {
+  if (words.length && !words.some((w) => name.includes(w))) continue;
+  const from = Date.now(), slug = name.replace(/[^a-z]+/gi, "-").slice(0, 40); let error = "";
+  try { await run(); assert.deepEqual(problems.splice(0), []); } catch (e) { error = e.message; failed++; }
+  await page.screenshot({ path: path.join(out, `${slug}.png`) }).catch(() => {});
+  results.push({ name, ok: !error, ms: Date.now() - from, error, picture: `${slug}.png` }); console.log(`${error ? "FAIL" : "ok  "} ${name} (${((Date.now() - from) / 1000).toFixed(1)} s)${error ? `\n     ${error.split("\n").slice(0, 6).join("\n     ")}` : ""}`);
+}
+fs.writeFileSync(path.join(out, "report.json"), JSON.stringify({ at: new Date().toISOString(), obsidian: version, platform: process.platform, passed: results.length - failed, failed, results }, null, 2));
+fs.writeFileSync(path.join(out, "report.md"), `# E2E\n${new Date().toISOString()}, Obsidian ${version}, ${process.platform}. ${results.length - failed} passed, ${failed} failed.\n\n${results.map((r) => `## ${r.ok ? "Passed" : "FAILED"}: ${r.name}\n${r.error ? `${F}\n${r.error}\n${F}\n` : ""}![](${r.picture})\n`).join("\n")}`);
+console.log(`${results.length - failed} passed, ${failed} failed. ${path.relative(process.cwd(), path.join(out, "report.md"))}`);
+if (!flags.includes("--keep")) await stop();
+process.exit(failed ? 1 : 0);
