@@ -91,7 +91,11 @@ function start(data: Start, port: MessagePort) {
     else if ("look" in m) wear(m.look);
     else { notes = m.notes; void draw(); }
   };
-  new ResizeObserver(() => tell({ is: "height", height: Math.ceil(root.getBoundingClientRect().height) })).observe(root);
+  let height = -1;
+  const measure = () => { const now = Math.ceil(root.getBoundingClientRect().height); if (now !== height) tell({ is: "height", height: (height = now) }); };
+  new ResizeObserver(measure).observe(root);
+  // The browser does not run a ResizeObserver in a frame that is out of sight. What is drawn there must still get its height, or the note jumps when it is scrolled to.
+  new MutationObserver(measure).observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
   tell({ is: "ready" });
   void draw();
 }

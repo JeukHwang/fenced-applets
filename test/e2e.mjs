@@ -67,7 +67,10 @@ async function settings(work) {
 const row = (tab, name) => tab.locator(".setting-item").filter({ hasText: name });
 
 /** Nothing is cut off, and no scroll bar takes room. */
-async function fits(box = boxes().first()) { await until("the block is as tall as its content", () => inside(box).locator("html").evaluate((e) => e.scrollHeight <= window.innerHeight + 1 && e.clientWidth === window.innerWidth)); }
+const fit = (box) => inside(box).locator("html").evaluate((e) => e.scrollHeight <= window.innerHeight + 1 && e.clientWidth === window.innerWidth, null, { timeout: 2000 });
+async function fits(box = boxes().first()) { await until("the block is as tall as its content", () => fit(box)); }
+/** The blocks in the page now, each by a mark of its own: Obsidian takes blocks out and puts them back, so "the third block" may soon be another one. */
+async function marked() { const ids = await boxes().evaluateAll((all) => all.map((b) => (b.dataset.e2e ??= crypto.randomUUID()))); return ids.map((id) => page.locator(`[data-e2e="${id}"]`)); }
 
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
@@ -84,13 +87,13 @@ test("gallery: every block asks, then draws, and is still there after scrolling"
     const height = () => page.evaluate((s) => document.querySelector(s).scrollHeight, scroller);
     for (let y = 0; y < (await height()); y += 350) {
       await scroll(y); await sleep(250);
-      for (const box of await boxes().all()) {
+      for (const box of await marked()) {
         if (await box.locator("button.mod-cta").count().catch(() => 0)) await box.locator("button.mod-cta").click().catch(() => {});
         if (await box.locator("iframe").count().catch(() => 0)) {
           const root = inside(box).locator("#root");
           await root.locator(":scope > *").first().waitFor({ timeout: 8000 }).catch(() => {});
           const text = await root.innerText({ timeout: 2000 }).catch(() => ""), error = await inside(box).locator(".applet-error").count().catch(() => 0);
-          if (text) await fits(box);
+          if (text) await until(`the block "${text.split("\n")[0]}" is as tall as its content, or out of the page`, async () => !(await box.count()) || (await fit(box)));
           if (text) seen.set(`${round}:${text.split("\n")[0]}`, error);
         }
       }
@@ -170,6 +173,14 @@ test("scrolling: a block far down a long note comes back each time", async () =>
   const height = await boxes().first().locator("iframe").evaluate((e) => e.offsetHeight);
   for (let i = 0; i < 3; i++) { await scroll(1e6); await until("it is out of the page", async () => (await boxes().count()) === 0); await scroll(0); await named(inside(), "Ada Moreau"); }
   await sleep(300); await fits(); assert.equal(await boxes().first().locator("iframe").evaluate((e) => e.offsetHeight), height);
+});
+test("scrolling: a block that fills in while out of sight is as tall as its content", async () => {
+  fs.writeFileSync(at("applets/E2ELate.md"), `# Purpose\nx\n# Manifest\n${F}json\n{ "files": {} }\n${F}\n# Code\n${F}tsx\nimport { useEffect, useState } from "react";\nexport default () => { const [full, set] = useState(false); useEffect(() => { const t = setTimeout(() => set(true), 3000); return () => clearTimeout(t); }, []); return full ? <div style={{ height: 300 }}>full</div> : <p>empty</p>; };\n${F}\n`);
+  await until("Obsidian sees it", () => page.evaluate(() => !!window.app.vault.getFileByPath("applets/E2ELate.md")));
+  await show("Late", "component: E2ELate", "", "\nA line.\n".repeat(60)); await scroll(500);
+  const frame = () => page.evaluate(() => { const f = document.querySelector(".workspace-leaf.mod-active .markdown-preview-view iframe.fenced-applet-frame"), r = f?.getBoundingClientRect(); return f && { height: r.height, below: r.bottom }; });
+  assert.ok((await frame())?.below < 0, "the block is above what is on screen"); await sleep(4000);
+  const { height, below } = await frame(); assert.ok(below < 0, "and still is"); assert.ok(height >= 300, `the frame is ${height} high, its content 300`);
 });
 test("live preview: the block draws while editing", async () => {
   await open("E2E/Edit.md", `Some text\n\n${block("component: Table\ndb: data/demo.sqlite\nsql: SELECT name FROM contact")}\n`, "source"); const f = await allow(); await f.getByText("4 rows").waitFor();
