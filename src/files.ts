@@ -81,14 +81,14 @@ export const run = (app: App, sql: Sql, copies: Copies, path: string, text: stri
   await app.vault.modifyBinary(file, buffer(bytes!));
 });
 
-/** Make a missing database, if the manifest says how. */
-export async function prepareFile(app: App, sql: Sql, path: string, rule: FileRule) {
+/** Make a missing database, if the manifest says how. In line with the writes: two blocks may want to make the same one. */
+export const prepareFile = (app: App, sql: Sql, path: string, rule: FileRule) => find(app, path) ? Promise.resolve() : inLine(async () => {
   if (find(app, path)) return;
   if (!rule.create) throw new Error(`No such file: ${path}`);
   if (!/\.(sqlite3?|db)$/i.test(path)) throw new Error(`${path}: a new database must end in .sqlite, .sqlite3 or .db`);
   const { bytes } = await sql.do({ sql: rule.create, args: [], write: true });
   await app.vault.createBinary(path, buffer(bytes!));
-}
+});
 
 const split = (note: string) => { const top = FRONTMATTER.exec(note)?.[0] ?? ""; return { top, body: note.slice(top.length) }; };
 export async function readMarkdown(app: App, path: string) {

@@ -203,6 +203,10 @@ await step("a file changed by something else: by itself, or with a Reload button
   assert.deepEqual(JSON.parse(await o.p.evaluate(() => window.o.store.data)), { auto: true, files: {} });
   await o.p.evaluate(() => window.o.plugin().tab.containerEl.remove());
 });
+await step("two blocks that make the same database at the same time", async () => {
+  const same = "component: Coffee\ndb: both.sqlite"; await o.show("c", same); await o.show("d", same); await o.p.locator("#c > button").waitFor(); await o.p.locator("#d > button").click();
+  for (const id of ["c", "d"]) await o.frame(id).getByText("One more cup").waitFor({ timeout: 5000 });
+});
 await step("a block that failed tries again when the missing note appears", async () => {
   await o.show("d", "component: Later"); await o.p.waitForTimeout(200); assert.match(await o.say("d"), /No note named/);
   await o.p.evaluate((t) => window.o.create("Later.md", t), component({}, "", "export default () => <i>here now</i>")); await o.p.locator("#d > button").click(); await o.frame("d").getByText("here now").waitFor();

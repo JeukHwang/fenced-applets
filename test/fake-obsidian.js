@@ -11,7 +11,7 @@ window.fake = (files, code) => {
   const app = {
     vault: {
       configDir: ".obsidian", getFileByPath: (p) => { const f = disk.get(p); return f && visible(f) ? f : null; },
-      cachedRead: async (f) => f.data, readBinary: async (f) => f.data.slice(0), modifyBinary: async (f, b) => change(f, b), createBinary: async (p, b) => emit("create", put(p, b)),
+      cachedRead: async (f) => f.data, readBinary: async (f) => f.data.slice(0), modifyBinary: async (f, b) => change(f, b), createBinary: async (p, b) => { await new Promise((r) => setTimeout(r, 30)); if (get(p)) throw new Error("File already exists."); emit("create", put(p, b)); },
       process: async (f, fn) => change(f, fn(f.data)), on: (name, fn) => { const l = { name, fn }; listeners.push(l); return l; }, offref: (l) => listeners.splice(listeners.indexOf(l), 1),
       adapter: {
         stat: async (p) => { const f = get(p); return f ? { mtime: f.mtime, size: size(f.data) } : null; }, mkdir: async (p) => void p.split("/").reduce((a, x) => { const d = a ? `${a}/${x}` : x; folders.add(d.normalize("NFD")); return d; }, ""),
