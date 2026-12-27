@@ -17,6 +17,10 @@ jobs:
           node-version: 22
       - name: The tag is the version
         run: test "$(node -p 'require("./manifest.json").version')" = "$GITHUB_REF_NAME"
+      - name: CHANGELOG.md says what is new in this version
+        run: |
+          awk -v v="## $GITHUB_REF_NAME" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          grep -q . "$RUNNER_TEMP/notes.md"
       - run: npm ci
       - run: npm run check
       - run: npm run lint
@@ -31,6 +35,6 @@ jobs:
             main.js
             manifest.json
             styles.css
-      - run: gh release create "$GITHUB_REF_NAME" main.js manifest.json styles.css --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+      - run: gh release create "$GITHUB_REF_NAME" main.js manifest.json styles.css --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
         env:
           GH_TOKEN: ${{ github.token }}

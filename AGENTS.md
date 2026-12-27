@@ -10,7 +10,7 @@ Read [`SECURITY.md`](SECURITY.md) before you touch the sandbox, and do not loose
 
 `npm install`, then `npm run check`, `npm run lint`, `npm run build` and `npm test` (once: `npx playwright install chromium`). `main.js` is committed, so build before a commit. `npm run shots` draws the gallery again, and `npm run compare` the picture at the top of the README, in the real Obsidian.
 
-To release, raise the version in `manifest.json` and `package.json`, build, commit, and push a tag that is exactly the version (`0.1.4`). GitHub Actions builds it again, checks that it matches the committed `main.js`, attests the files and publishes the release.
+To release, write what changed for users in `CHANGELOG.md` under `## <version>` (the release page shows it, and the release stops without it), raise the version in `manifest.json` and `package.json`, build, commit, and push a tag that is exactly the version (`0.1.4`). GitHub Actions builds it again, checks that it matches the committed `main.js`, attests the files and publishes the release.
 
 | File | Does |
 |---|---|
