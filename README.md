@@ -10,19 +10,23 @@ It can draw, too:
 
 ## Ask an agent to make one
 
-Send this to an AI agent that can work with files on your computer (Claude Code, Codex, Cursor and so on). Change only the last line:
+Send this to an AI agent that can work with files on your computer (Claude Code, Codex, Cursor and so on). You do not need an idea yet:
 
 ```text
 Clone https://github.com/JeukHwang/fenced-applets and follow its AGENTS.md
 to make me an applet in my Obsidian vault. Find the vault yourself,
 and ask me if you can't find it or there is more than one.
 
-I want: a board of my clients, where I can drag a card to the next stage.
+Help me choose what to make. First ask me if you may look at our earlier
+sessions. If I say yes, suggest three applets that fit what I do.
+If I say no, explain what applets can do and ask what I need.
+Build nothing until I choose.
 ```
 
-It sets up the plugin, makes the app and tells you which note to open. You turn the plugin on once, and press **Allow** when the app asks for its files.
+Once you choose, it sets up the plugin, makes the app and tells you which note to open. You turn the plugin on once, and press **Allow** when the app asks for its files.
 
-- **Not sure what you want?** End with "I want: three ideas that fit my notes".
+- **Already know what you want?** Replace the last paragraph with it: "I want: …". [What to ask for](#what-to-ask-for) has examples.
+- **Your earlier sessions are yours.** The agent should read them only after you say yes. Not every agent can, and then it explains what is possible instead.
 - **Not quite right?** Say so: "sort by date", "the names are cut off". If you see a red message, paste it.
 
 ## What you get
