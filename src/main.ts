@@ -1,6 +1,6 @@
 import { Notice, Plugin, PluginSettingTab, type Setting, type SettingDefinitionItem } from "obsidian";
 import { Approvals } from "./approvals.ts";
-import { Copies, type Copy } from "./files.ts";
+import { Copies, Readers, type Copy } from "./files.ts";
 import { Updates } from "./updates.ts";
 import { AppletView } from "./view.ts";
 
@@ -8,6 +8,7 @@ export default class FencedApplets extends Plugin {
   approvals!: Approvals;
   copies!: Copies;
   updates!: Updates;
+  readers!: Readers;
   views = new Set<AppletView>();
 
   onload() {
@@ -15,11 +16,13 @@ export default class FencedApplets extends Plugin {
     this.updates = new Updates(this, () => { settings.update(); for (const view of this.views) view.recheck(); });
     this.approvals = new Approvals(this.app, () => settings.update());
     this.copies = new Copies(this.app, `${this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`}/copies`, (all) => { settings.saved = all; settings.update(); });
+    this.readers = new Readers(this.app);
     this.addSettingTab(settings);
     this.registerMarkdownCodeBlockProcessor("applet", (text, el, ctx) => ctx.addChild(new AppletView(el, this, text)));
     void this.updates.load();
     void this.copies.changed();
   }
+  onunload() { this.readers.stop(); }
   /** The settings file arrived from another device. */
   onExternalSettingsChange() { void this.updates.load(); }
   redraw(key: string) { for (const view of this.views) if (view.key === key) void view.draw(); }

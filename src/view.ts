@@ -2,7 +2,7 @@
 import { MarkdownRenderChild, parseYaml } from "obsidian";
 import { keyOf } from "./approvals.ts";
 import { compile, type Component } from "./compile.ts";
-import { find, openElsewhere, prepareFile, query, readMarkdown, run, setProperties, Sql, writeMarkdown } from "./files.ts";
+import { find, openElsewhere, OwnSql, prepareFile, readMarkdown, run, setProperties, writeMarkdown } from "./files.ts";
 import type { Look, NoteFile, Start, ToFrame, ToHost } from "./frame.tsx";
 import type FencedApplets from "./main.ts";
 import { bind, judge } from "./note.ts";
@@ -85,7 +85,7 @@ export class AppletView extends MarkdownRenderChild {
   }
 
   private async show({ component: c, paths, options, key }: Bound, mine: number) {
-    const { app, plugin } = this, { approvals, copies } = plugin, { files } = c.manifest, names = Object.keys(files), sql = new Sql(), undo: (() => void)[] = [() => sql.stop()];
+    const { app, plugin } = this, { approvals, copies, readers } = plugin, { files } = c.manifest, names = Object.keys(files), sql = new OwnSql(), undo: (() => void)[] = [() => sql.close()];
     const close = () => undo.splice(0).forEach((f) => f());
     try {
       for (const name of names) await prepareFile(app, sql, paths[name], files[name]);
@@ -109,7 +109,7 @@ export class AppletView extends MarkdownRenderChild {
         try {
           if (++waiting > MOST_WAITING) throw new Error("Too many requests at once");
           const r = judge(c.manifest, { op, file, args }), path = paths[r.file];
-          const value = r.op === "query" ? await query(app, sql, path, r.sql, r.values)
+          const value = r.op === "query" ? await readers.query(sql, path, r.sql, r.values)
             : r.op === "run" ? await run(app, sql, copies, path, r.sql, r.values)
             : r.op === "write" ? await writeMarkdown(app, path, r.text, r.seen)
             : await setProperties(app, path, r.props);

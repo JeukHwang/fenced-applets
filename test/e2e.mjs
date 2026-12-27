@@ -265,6 +265,50 @@ test("applets: Stock without all its numbers, and Board with cards in other stag
   const b = await show("Stages", "component: Board\ndb: data/gaps.sqlite\nstages: Lead, Won"); await b.getByText("Not shown: 2 in Lost, 1 in no stage").waitFor(); assert.equal(await b.locator("article").count(), 1);
 });
 
+/** Count the workers the plugin starts and ends. Each may hold a whole database. */
+const workers = () => page.evaluate(() => { if (!window.e2eWorkers) { const W = window.Worker, n = (window.e2eWorkers = { made: 0, on: 0 }); window.Worker = class extends W { constructor(...a) { super(...a); n.made++; n.on++; } terminate() { if (!this.over) { this.over = true; n.on--; } super.terminate(); } }; } return { ...window.e2eWorkers }; });
+const people = (file, name) => data(file, `CREATE TABLE contact (id INTEGER PRIMARY KEY, name TEXT, email TEXT, note TEXT); INSERT INTO contact (name) VALUES ('${name}')`);
+async function applet(name, access, code) { fs.writeFileSync(at(`applets/${name}.md`), `# Purpose\nx\n# Manifest\n${F}json\n{ "files": { "db": { "type": "sqlite", "access": "${access}" } } }\n${F}\n# Code\n${F}tsx\n${code}\n${F}\n`); await sees(`applets/${name}.md`); }
+test("shared: ten blocks read one copy of the database, and all follow every change", async () => {
+  await people("data/ten.sqlite", "start"); const table = "component: Table\ndb: data/ten.sqlite\nsql: SELECT name FROM contact"; await show("Ten first", table);
+  await people("data/ten2.sqlite", "aaaa"); const ten = table.replace("ten.sqlite", "ten2.sqlite"); await show("Ten allow", ten.replace("SELECT name", "SELECT id, name")); await open("E2E/Ten first.md"); await sleep(300);
+  const before = await workers(); await open("E2E/Ten.md", Array(10).fill(block(ten)).join("\n")); await until("ten blocks", async () => (await boxes().count()) === 10);
+  const all = async (name) => { for (const box of await marked()) await inside(box).getByText(name, { exact: true }).waitFor(); };
+  for (const box of await marked()) if (await box.locator("button.mod-cta").count()) { await box.locator("button.mod-cta").click(); break; }
+  await all("aaaa"); assert.ok((await workers()).made - before.made <= 1, `${(await workers()).made - before.made} workers for ten blocks`);
+  // Each change leaves the size as it is, and they come at any moment, also while the blocks are reading.
+  const size = fs.statSync(at("data/ten2.sqlite")).size;
+  for (let round = 0; round < 4; round++) {
+    let name; for (let i = 0; i < 8; i++) { name = `r${round}n${i}`; change("data/ten2.sqlite", `UPDATE contact SET name = '${name}'`, i % 2 ? "replace" : "place"); await sleep([0, 5, 40, 110, 1, 160, 90, 0][i]); }
+    await all(name);
+  }
+  assert.equal(fs.statSync(at("data/ten2.sqlite")).size, size);
+});
+const ENDLESS = "WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c) SELECT count(*) AS n FROM c";
+test("shared: a slow query in one block does not hold up the others, and only it fails", async () => {
+  await people("data/slow.sqlite", "one");
+  await applet("E2ESlow", "read", `import { useState } from "react";\nexport default ({ db }) => { const [s, set] = useState("ready"); return <><p>{s}</p><button onClick={() => { set("running"); db.query("${ENDLESS}").catch((e) => set(e.message)); setTimeout(() => db.query("SELECT name FROM contact").catch((e) => set(e.message)), 100); }}>go</button></>; };`);
+  await show("Slow alone", "component: E2ESlow\ndb: data/slow.sqlite"); await show("Slow", "component: Contacts\ndb: data/slow.sqlite", "", `\n${block("component: E2ESlow\ndb: data/slow.sqlite")}`);
+  await until("two blocks", async () => (await boxes().count()) === 2); const [people1, slow] = (await marked()).map(inside); await slow.getByText("ready").waitFor(); await named(people1, "one");
+  const add = async (name) => { const from = Date.now(); await people1.getByRole("form", { name: "New" }).getByLabel("Name").fill(name); await people1.getByRole("button", { name: "Add" }).click(); await named(people1, name); return Date.now() - from; };
+  await slow.getByText("go").click(); await slow.getByText("running").waitFor();
+  const first = await add("two"), second = await add("three"); assert.ok(first < 4000 && second < 1500, `${first} ms and ${second} ms while another block's query runs`); assert.equal(await slow.getByText("running").count(), 1, "the slow query still runs");
+  await slow.getByText("longer than 10 seconds").waitFor(); await add("four"); assert.equal(rows("data/slow.sqlite", "SELECT count(*) AS n FROM contact")[0].n, 4);
+});
+test("shared: a slow query ends when its note is left", async () => {
+  await workers(); const f = await show("Slow leave", "component: E2ESlow\ndb: data/slow.sqlite"); await f.getByText("ready").waitFor(); await f.getByText("go").click(); await sleep(1600);
+  const { on } = await workers(); assert.ok(on >= 1, "it runs"); await open("E2E/Plain.md", "No blocks here.\n"); await until("its worker is gone", async () => (await workers()).on < on, 3000);
+});
+const POKES = ["PRAGMA query_only = 0", "UPDATE contact SET name = 'bad'", "SELECT 1; PRAGMA query_only = 0", "UPDATE contact SET name = 'bad'", "EXPLAIN PRAGMA query_only = 0", "UPDATE contact SET name = 'bad'", "/* */ PRAGMA query_only = 0", "CREATE TEMP TABLE contact AS SELECT 1 AS id, 'bad' AS name", "WITH a AS (SELECT 1) UPDATE contact SET name = 'bad'", "BEGIN", "ATTACH ':memory:' AS x", "PRAGMA case_sensitive_like = 1"];
+test("shared: what an applet does to its copy is not seen by another applet", async () => {
+  await people("data/poke.sqlite", "Good"); const file = fs.readFileSync(at("data/poke.sqlite"));
+  await applet("E2EPoke", "read", `export default ({ db }) => { const [s, set] = require("react").useState("ready"); return <><p>{s}</p><button onClick={async () => { for (const q of ${JSON.stringify(POKES)}) await db.query(q).catch(() => {}); set("done"); }}>poke</button></>; };`);
+  const look = () => draws("Table", "SELECT name FROM contact WHERE name LIKE 'g%'").then((r) => r.text);
+  fs.copyFileSync(at("data/poke.sqlite"), at("data/odd.sqlite")); await sleep(300); assert.match(await look(), /Good/);
+  const f = await show("Poke", "component: E2EPoke\ndb: data/odd.sqlite"); await f.getByText("poke").click(); await f.getByText("done").waitFor();
+  assert.match(await look(), /Good/); assert.deepEqual(fs.readFileSync(at("data/odd.sqlite")), file);
+});
+
 fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(user, { recursive: true }); fs.cpSync(path.join(here, "example/vault"), vault, { recursive: true });
 fs.writeFileSync(path.join(user, "obsidian.json"), JSON.stringify({ vaults: { e2e0000000000001: { path: vault, ts: Date.now(), open: true } }, updateDisabled: true }));
 const results = []; let failed = 0;

@@ -2,10 +2,11 @@
 import { parseYaml, type App, type TFile } from "obsidian";
 import wasm from "sql.js/dist/sql-wasm-browser.wasm";
 import workerCode from "../build/sql.worker.txt";
-import type { Answer, Job } from "./sql.worker.ts";
+import type { Answer, Job, Rows, SqlValue } from "./sql.worker.ts";
 import { cleanPath, type FileRule } from "./note.ts";
 
-const LONGEST_MS = 10_000, COPIES = 5, COPY_EVERY_MS = 60 * 60_000;
+const LONGEST_MS = 10_000, SLOW_MS = 1000, IDLE_MS = 30_000, COPIES = 5, COPY_EVERY_MS = 60 * 60_000;
+const CLOSED = "The applet was closed";
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
 /** Looked up by name, never by listing the vault. macOS may store a name decomposed (NFD). */
@@ -23,14 +24,20 @@ async function make({ vault }: App, path: string, bytes: ArrayBuffer) {
   await vault.createBinary(path, bytes);
 }
 
-/** One worker for each applet on screen, one job at a time. */
+/** A worker that starts at its first job, does one job at a time, and stops when it has had none for a while: it may hold a whole database. */
 export class Sql {
   private worker: Worker | null = null;
   private last: Promise<unknown> = Promise.resolve();
   private fail: ((e: Error) => void) | null = null;
+  private idle = 0;
+  closed = false;
+  get running() { return !!this.worker; }
 
   do(job: Job): Promise<Answer> {
-    const next = this.last.then(() => this.send(job));
+    const next = this.last.then(() => { window.clearTimeout(this.idle); return this.send(job); }).finally(() => {
+      window.clearTimeout(this.idle);
+      if (this.worker) this.idle = window.setTimeout(() => this.stop(), IDLE_MS);
+    });
     this.last = next.catch(() => {});
     return next;
   }
@@ -42,6 +49,7 @@ export class Sql {
   }
   private send(job: Job) {
     return new Promise<Answer>((yes, no) => {
+      if (this.closed) throw new Error(CLOSED);
       const worker = (this.worker ??= this.start());
       const timer = window.setTimeout(() => this.stop(`SQL stopped: it took longer than ${LONGEST_MS / 1000} seconds`), LONGEST_MS);
       this.fail = (e) => { window.clearTimeout(timer); this.fail = null; no(e); };
@@ -50,10 +58,24 @@ export class Sql {
         window.clearTimeout(timer); this.fail = null; yes(data);
       };
       worker.onerror = (e) => this.stop(e.message || "SQLite could not start");
-      worker.postMessage(job);
+      worker.postMessage(job, "load" in job ? [job.load.buffer as ArrayBuffer] : []);  // hand it over: a copy of a large database takes time and memory
     });
   }
-  stop(why = "The applet was closed") { this.worker?.terminate(); this.worker = null; this.fail?.(new Error(why)); }
+  stop(why = CLOSED) { this.worker?.terminate(); this.worker = null; this.fail?.(new Error(why)); }
+  close() { this.closed = true; window.clearTimeout(this.idle); this.stop(); }
+}
+/** The worker of one applet on screen: for what it writes, and for what it reads once a query of its was slow. */
+export class OwnSql extends Sql {
+  slow = false;
+  private taken: Sql | null = null;
+  /** Take over the worker that runs a slow query, until that is done. */
+  take(sql: Sql, done: Promise<unknown>) {
+    this.slow = true;
+    if (this.closed) return sql.close();
+    this.taken = sql;
+    void done.finally(() => { sql.close(); this.taken = null; });
+  }
+  close() { super.close(); this.taken?.close(); }
 }
 
 /** A `-wal` or `-journal` file beside the database means another program has it open, or left changes that are not in it yet. */
@@ -61,15 +83,65 @@ export async function openElsewhere(app: App, path: string) {
   for (const end of ["-wal", "-journal"]) if ((await app.vault.adapter.stat(path + end))?.size) return end;
   return null;
 }
-async function readDatabase(app: App, file: TFile) {
+async function refuseIfOpen(app: App, file: TFile) {
   const end = await openElsewhere(app, file.path);
   if (end) throw new Error(`${file.path} is open in another program (${end} file). Close it there first`);
+}
+async function readDatabase(app: App, file: TFile) {
+  await refuseIfOpen(app, file);
   return new Uint8Array(await app.vault.readBinary(file));
 }
 const buffer = (bytes: Uint8Array) => bytes.slice().buffer;
 
-export const query = async (app: App, sql: Sql, path: string, text: string, args: Job["args"]) =>
-  (await sql.do({ bytes: await readDatabase(app, need(app, path)), sql: text, args, write: false })).rows;
+/** One database, open for reading once for all the blocks that show it. */
+class Reader {
+  private sql = new Sql();
+  private holds = "";
+  private last: Promise<unknown> = Promise.resolve();
+  constructor(private app: App, private path: string) {}
+
+  async query(own: OwnSql, sql: string, args: SqlValue[]): Promise<Rows> {
+    const turn = this.last.then(() => this.turn(own, sql, args));
+    this.last = turn.catch(() => {});
+    return (await (await turn).answer).rows!;
+  }
+  /** Ends when the next query may start. The answer is in an object, because a slow one comes later than that. */
+  private async turn(own: OwnSql, sql: string, args: SqlValue[]): Promise<{ answer: Promise<Answer> }> {
+    if (own.closed) throw new Error(CLOSED);
+    const { app } = this, file = need(app, this.path);
+    if (own.slow) return { answer: readDatabase(app, file).then((bytes) => own.do({ bytes, sql, args, write: false })) };
+    await this.load(file);
+    const worker = this.sql, answer = worker.do({ sql, args, write: false }), kept = answer.then((a) => a.kept, () => false);
+    let timer = 0;
+    const slow = new Promise<"slow">((yes) => { timer = window.setTimeout(() => yes("slow"), SLOW_MS); }), end = await Promise.race([kept, slow]);
+    window.clearTimeout(timer);
+    if (end !== true) this.holds = "";
+    if (end === "slow") { this.sql = new Sql(); own.take(worker, kept); }  // do not let the other blocks wait for it
+    return { answer };
+  }
+  /** Read the file, unless it is the one that is open already. */
+  private async load(file: TFile) {
+    const { adapter } = this.app.vault, at = await adapter.stat(file.path), stamp = `${file.path}|${at?.ctime}|${at?.mtime}|${at?.size}`;
+    if (this.sql.running && this.holds === stamp) return refuseIfOpen(this.app, file);
+    this.holds = "";
+    const now = Date.now(), load = await readDatabase(this.app, file);
+    await this.sql.do({ load });
+    // A second change within one tick of the file's clock would leave the same time. Some disks count in whole seconds.
+    const tick = at && at.mtime % 1000 ? 50 : 2000;
+    if (at && now - at.mtime > tick) this.holds = stamp;
+  }
+  stop() { this.sql.close(); }
+}
+export class Readers {
+  private all = new Map<string, Reader>();
+  constructor(private app: App) {}
+  query(own: OwnSql, path: string, sql: string, args: SqlValue[]) {
+    let reader = this.all.get(path);
+    if (!reader) this.all.set(path, (reader = new Reader(this.app, path)));
+    return reader.query(own, sql, args);
+  }
+  stop() { for (const reader of this.all.values()) reader.stop(); }
+}
 
 let writing: Promise<unknown> = Promise.resolve();
 /** Writes go one at a time across all applets, and each starts from the file as it is now. */
@@ -79,7 +151,7 @@ function inLine<T>(job: () => Promise<T>) {
   return next;
 }
 
-export const run = (app: App, sql: Sql, copies: Copies, path: string, text: string, args: Job["args"]) => inLine(async () => {
+export const run = (app: App, sql: Sql, copies: Copies, path: string, text: string, args: SqlValue[]) => inLine(async () => {
   const file = need(app, path), before = await app.vault.adapter.stat(file.path), old = await readDatabase(app, file);
   const { bytes } = await sql.do({ bytes: old, sql: text, args, write: true });
   await copies.keep(path, old);

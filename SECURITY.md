@@ -10,7 +10,7 @@ You trust this plugin: Obsidian gives every plugin full access. You do not have 
 2. **A strict page policy.** `default-src 'none'`. If the applet sends its own frame to another address, the outer frame's policy refuses it. Only the exact scripts of this page may run, by hash: this plugin's and the code you allowed. There is no `eval`, and nothing the applet makes up later can run. React's own script loading is taken out in `build.mjs`.
 3. **No WebRTC.** The page policy does not cover it, so every allowed script removes it first. Because of the hash rule, a new frame does not bring it back.
 4. **One door.** The applet has no file handle. It sends requests over a private channel, and `judge()` in `src/note.ts` checks each one against the manifest.
-5. **Read-only twice.** A query runs on a copy in a worker, with `query_only` on, and the copy is thrown away. `ATTACH` and `VACUUM INTO` reach only that worker's memory.
+5. **Read-only twice.** A query runs on a copy in a worker, with `query_only` on, and nothing goes from there to the file. `ATTACH` and `VACUUM INTO` reach only that worker's memory. Blocks that show the same database share the copy, so it is kept only after a plain `SELECT` that went well: after anything else, such as a `PRAGMA`, it is thrown away, and one applet cannot change what another one sees. Writes have a worker of their own.
 6. **A yes is exact.** It covers this code, this manifest, these files, and for an applet that can write, these options. It is kept in this device's local storage, so it does not arrive with a synced vault. The note can only ask. Revoke it in the settings.
 
 `allow-forms` is on because React's `onSubmit` needs it. `form-action 'none'` stops real submits.

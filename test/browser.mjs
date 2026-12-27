@@ -31,6 +31,7 @@ const files = {
   ...Object.fromEntries(["Board", "Cards", "Stock"].map((n) => [`gallery/${n}.md`, text(`example/vault/applets/${n}.md`)])), "demo.sqlite": [...fs.readFileSync(new URL("example/vault/data/demo.sqlite", here))],
   "Coffee.md": /^`{5}md\n([\s\S]*?)^`{5}$/m.exec(text("docs/for-agents.md"))[1],
   "Live.md": component({ files: { db: { type: "sqlite", access: "write" } } }, 'export default async ({ db }) => ({ n: (await db.query("SELECT a FROM t"))[0].a, add: () => db.run("UPDATE t SET a = a + 1") });', 'export default ({ n, add }) => <><p>n is {n}</p><input placeholder="typing" /><button onClick={add}>add one</button></>'),
+  "Poke.md": component({ files: { db: { type: "sqlite", access: "read" } } }, `export default async ({ db }) => { for (const q of ["PRAGMA query_only = 0", "UPDATE t SET a = 9", "SELECT 1; PRAGMA query_only = 0", "UPDATE t SET a = 9", "EXPLAIN PRAGMA query_only = 0", "UPDATE t SET a = 9", "/* */ PRAGMA query_only = 0", "CREATE TEMP TABLE t AS SELECT 9 AS a"]) await db.query(q).catch(() => {}); return { db }; };`, `export default ({ db }) => <><i>poked</i>${button("slow", `db.query("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c) SELECT count(*) AS n FROM c").catch(() => {})`)}</>`),
   "Two/Deep.md": component({}, "", "export default () => <i>deep</i>"),
   "Script.md": component({}, "", `export default () => <><script async src="http://evil.test/script.js" /><i>no script</i></>`),
   "Evil.md": component({ files: { db: { type: "sqlite", access: "read" } } }, `
@@ -152,6 +153,14 @@ await step("SQL: an endless query is killed and the page stays alive", async () 
   await o.allow("d", "component: Sql\ndb: shop.sqlite\nsql: \"SELECT count(*) FROM (WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r) SELECT n FROM r)\"");
   await o.frame("d").getByText("go").click(); const t = Date.now(); await o.p.evaluate(() => 1); assert.ok(Date.now() - t < 500);
   await o.frame("d").getByText(/longer than 10 seconds/).waitFor({ timeout: 15000 });
+});
+await step("SQL: one copy for all the blocks, and what an applet or a slow query does to it stays its own", async () => {
+  const table = 'component: Table\ndb: one.sqlite\nsql: "SELECT a FROM t WHERE a > 0"', rows = (id, n) => o.frame(id).getByText(String(n), { exact: true }).waitFor(), save = (n) => o.p.evaluate((b) => window.o.write("one.sqlite", Uint8Array.from(b).buffer), database(`CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (${n})`));
+  await o.p.evaluate((b) => window.o.put("one.sqlite", Uint8Array.from(b).buffer), database("CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (71)")); await o.allow("b", table); await rows("b", 71);
+  await o.allow("d", "component: Poke\ndb: one.sqlite"); await o.frame("d").getByText("poked").waitFor(); await o.show("c", table); await rows("c", 71);
+  for (const n of [72, 73, 74]) { await save(n); if (n !== 73) for (const id of ["b", "c"]) await rows(id, n); }
+  await o.frame("d").getByText("slow").click(); await o.p.waitForTimeout(200); const t = Date.now(); await save(75); await rows("b", 75); await rows("c", 75); assert.ok(Date.now() - t < 4000, `${Date.now() - t} ms`);
+  await o.show("b", "component: Bars\ndb: 데이터/지출.sqlite\nsql: SELECT name, amount FROM spend\nunit: \" won\""); await o.show("c", "component: Sql\ndb: shop.sqlite\nsql: DROP TABLE t");  // as they were
 });
 await step("SQL: a file open in another program, or changed in between, is left alone", async () => {
   await o.p.evaluate(() => window.o.put("shop.sqlite-wal", new Uint8Array(9).buffer)); await go("DELETE FROM t", /open in another program/); await o.p.evaluate(() => window.o.drop("shop.sqlite-wal"));

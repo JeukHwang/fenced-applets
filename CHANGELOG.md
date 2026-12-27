@@ -2,6 +2,13 @@
 
 What is new for people who use the plugin. The release workflow copies the part for a version into its GitHub release.
 
+## 0.1.7
+
+**Faster, with less memory**
+- Blocks that show the same database share one copy of it, and it is read again only when the file changed. Ten blocks on a 100 MB database open in a fraction of a second instead of seconds, with a fraction of the memory.
+- A database that is not in use for 30 seconds is let go.
+- A slow query holds up the other blocks for a second at most.
+
 ## 0.1.6
 
 **Fixed**

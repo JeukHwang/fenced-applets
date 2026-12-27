@@ -1,10 +1,13 @@
 // SQLite runs here, on a copy of the file, away from Obsidian's own thread: a query that never ends can be killed.
 import initSqlJs from "sql.js/dist/sql-wasm-browser.js";
-import type { SqlJsStatic, SqlValue, Statement } from "sql.js";
+import type { Database, SqlJsStatic, SqlValue, Statement } from "sql.js";
 
-export type Job = { bytes?: Uint8Array; sql: string; args: SqlValue[]; write: boolean };
+export type { SqlValue };
+/** `load` opens a database for the reads after it that bring no bytes of their own. */
+export type Job = { load: Uint8Array } | { bytes?: Uint8Array; sql: string; args: SqlValue[]; write: boolean };
 export type Rows = Record<string, SqlValue>[];
-export type Answer = { rows?: Rows; bytes?: Uint8Array; error?: string };
+/** `kept`: the loaded database is still open, for the next read. */
+export type Answer = { rows?: Rows; bytes?: Uint8Array; error?: string; kept?: boolean };
 
 const MOST_ROWS = 100_000;
 
@@ -26,8 +29,18 @@ function readRow(statement: Statement) {
 }
 let engine: Promise<SqlJsStatic>;
 
-async function work({ bytes, sql, args, write }: Job): Promise<Answer> {
-  const db = new (await engine).Database(bytes);
+// Several applets read the loaded database, and none may change what another one sees: a PRAGMA, ATTACH or BEGIN would last. So it stays open only after
+// one plain read that went well. (SQLite obeys some PRAGMAs while it only parses them, so what comes after an EXPLAIN or a semicolon counts too.)
+const PLAIN = /^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)*(?:select|with|values)\b/i;
+let loaded: Database | null = null;
+
+async function work(job: Job): Promise<Answer> {
+  const { Database } = await engine;
+  if ("load" in job) { loaded?.close(); loaded = null; loaded = new Database(job.load); return {}; }
+  const { bytes, sql, args, write } = job, shared = !write && !bytes;
+  if (shared && !loaded) throw new Error("No database is open");
+  const db = shared ? loaded! : new Database(bytes);
+  let kept = false;
   try {
     if (write && !args.length) { db.exec(sql); return { bytes: db.export() }; }
     if (!write) db.run("PRAGMA query_only = 1");
@@ -40,8 +53,9 @@ async function work({ bytes, sql, args, write }: Job): Promise<Answer> {
       if (!write) rows.push(readRow(first));
     }
     if (!statements.next().done) throw new Error(write ? "With values, run one statement at a time" : "query takes one statement");
-    return write ? { bytes: db.export() } : { rows };
-  } finally { db.close(); }
+    kept = shared && PLAIN.test(sql);
+    return write ? { bytes: db.export() } : { rows, kept };
+  } finally { if (!kept) { db.close(); if (shared) loaded = null; } }
 }
 
 self.onmessage = async ({ data }: MessageEvent<{ wasm: ArrayBuffer } | Job>) => {
