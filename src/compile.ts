@@ -30,14 +30,18 @@ function toJs(source: string, where: string) {
   catch (e) { throw new Error(`${where}: ${(e as Error).message}`); }
 }
 
-/** `used` fills up with the path of every note read, so the caller can watch them. */
-export async function compile(app: App, name: string, used: Set<string>): Promise<Component> {
+/** A file's name without its folders, to compare: Obsidian finds notes without regard to case. */
+export const nameOf = (path: string) => path.normalize("NFC").toLowerCase().split("/").pop()!.replace(/\.md$/, "");
+
+/** `used` fills up with the path of every note read, so the caller can watch them, and `sought` with the name of every note looked for, found or not. */
+export async function compile(app: App, name: string, used: Set<string>, sought: Set<string>): Promise<Component> {
   const modules: Modules = {};
   let css = "";
+  const look = (name: string) => { sought.add(nameOf(name.trim())); return findNote(app, name); };
   async function add(key: string, source: string, where: string) {
     const code = toJs(source, where), needs: Record<string, string> = {};
     modules[key] = { code, needs };
-    for (const [, to] of code.matchAll(/require\(['"]\.\/([^'"]+)['"]\)/g)) needs[`./${to}`] = (await open(await findNote(app, to))).path;
+    for (const [, to] of code.matchAll(/require\(['"]\.\/([^'"]+)['"]\)/g)) needs[`./${to}`] = (await open(await look(to))).path;
   }
   async function open(file: TFile) {
     const path = file.path.normalize("NFC");
@@ -47,7 +51,7 @@ export async function compile(app: App, name: string, used: Set<string>): Promis
     if (!modules[path]) { css += note.css; await add(path, note.code, path); }
     return { path, note };
   }
-  const { path, note } = await open(await findNote(app, name)), prepare = note.prepare ? `${path}#manifest` : null;
+  const { path, note } = await open(await look(name)), prepare = note.prepare ? `${path}#manifest` : null;
   if (!note.manifest) throw new Error(`${path}: no json block under # Manifest`);
   if (prepare) await add(prepare, note.prepare, `${path}, # Manifest`);
   return { path, modules, prepare, css, manifest: note.manifest };

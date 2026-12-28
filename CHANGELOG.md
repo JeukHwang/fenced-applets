@@ -2,6 +2,17 @@
 
 What is new for people who use the plugin. The release workflow copies the part for a version into its GitHub release.
 
+## 0.1.8
+
+**Faster**
+- A press shows its result at once, instead of after a tenth of a second. That holds after a rest too: while an applet that can write is on screen, SQLite is kept ready for it.
+- A block opens without a fixed wait.
+- One change draws each block once. It could be drawn two or three times.
+
+**Fixed**
+- Changing only the words around an applet's code no longer starts its blocks anew, so what was typed in them stays.
+- A block with an error tries again only when a file it needs is changed, added or renamed, not at every edit in the vault.
+
 ## 0.1.7
 
 **Faster, with less memory**

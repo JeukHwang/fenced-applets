@@ -5,7 +5,7 @@ import workerCode from "../build/sql.worker.txt";
 import type { Answer, Job, Rows, SqlValue } from "./sql.worker.ts";
 import { cleanPath, type FileRule } from "./note.ts";
 
-const LONGEST_MS = 10_000, SLOW_MS = 1000, IDLE_MS = 30_000, COPIES = 5, COPY_EVERY_MS = 60 * 60_000;
+const LONGEST_MS = 10_000, SLOW_MS = 1000, IDLE_MS = 30_000, SPARE_MS = 500, COPIES = 5, COPY_EVERY_MS = 60 * 60_000;
 const CLOSED = "The applet was closed";
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
@@ -24,6 +24,38 @@ async function make({ vault }: App, path: string, bytes: ArrayBuffer) {
   await vault.createBinary(path, bytes);
 }
 
+function startWorker() {
+  const url = URL.createObjectURL(new Blob([workerCode], { type: "text/javascript" })), worker = new Worker(url);
+  URL.revokeObjectURL(url);
+  worker.postMessage({ wasm });
+  return worker;
+}
+/** SQLite takes a while to start after a rest, and a press needs it twice: to write, and to read again. So while an applet that writes is on screen, two are kept ready.
+ *  They hold no database and have run nothing: what one applet did in a worker never reaches another. */
+class Spares {
+  private ready: Worker[] = [];
+  private timer = 0;
+  private users = 0;
+  private off = false;
+  take() { const worker = this.ready.pop() ?? startWorker(); worker.onerror = null; this.later(); return worker; }
+  private later() {
+    window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => {  // not at once: something is waiting for the worker that was just taken
+      if (this.off) return;
+      if (!this.users) return this.clear();
+      while (this.ready.length < 2) {
+        const worker = startWorker();
+        worker.onerror = () => { this.ready = this.ready.filter((w) => w !== worker); };
+        this.ready.push(worker);
+      }
+    }, SPARE_MS);
+  }
+  private clear() { for (const worker of this.ready.splice(0)) worker.terminate(); }
+  use(by: 1 | -1) { this.users += by; if (!this.users) this.later(); }
+  stop() { this.off = true; this.clear(); }
+}
+const spares = new Spares();
+
 /** A worker that starts at its first job, does one job at a time, and stops when it has had none for a while: it may hold a whole database. */
 export class Sql {
   private worker: Worker | null = null;
@@ -41,16 +73,10 @@ export class Sql {
     this.last = next.catch(() => {});
     return next;
   }
-  private start() {
-    const url = URL.createObjectURL(new Blob([workerCode], { type: "text/javascript" })), worker = new Worker(url);
-    URL.revokeObjectURL(url);
-    worker.postMessage({ wasm });
-    return worker;
-  }
   private send(job: Job) {
     return new Promise<Answer>((yes, no) => {
       if (this.closed) throw new Error(CLOSED);
-      const worker = (this.worker ??= this.start());
+      const worker = (this.worker ??= spares.take());
       const timer = window.setTimeout(() => this.stop(`SQL stopped: it took longer than ${LONGEST_MS / 1000} seconds`), LONGEST_MS);
       this.fail = (e) => { window.clearTimeout(timer); this.fail = null; no(e); };
       worker.onmessage = ({ data }: MessageEvent<Answer>) => {
@@ -67,6 +93,7 @@ export class Sql {
 /** The worker of one applet on screen: for what it writes, and for what it reads once a query of its was slow. */
 export class OwnSql extends Sql {
   slow = false;
+  constructor(private writes: boolean) { super(); if (writes) spares.use(1); }
   private taken: Sql | null = null;
   /** Take over the worker that runs a slow query, until that is done. */
   take(sql: Sql, done: Promise<unknown>) {
@@ -75,7 +102,7 @@ export class OwnSql extends Sql {
     this.taken = sql;
     void done.finally(() => { sql.close(); this.taken = null; });
   }
-  close() { super.close(); this.taken?.close(); }
+  close() { if (this.writes && !this.closed) spares.use(-1); super.close(); this.taken?.close(); }
 }
 
 /** A `-wal` or `-journal` file beside the database means another program has it open, or left changes that are not in it yet. */
@@ -140,7 +167,7 @@ export class Readers {
     if (!reader) this.all.set(path, (reader = new Reader(this.app, path)));
     return reader.query(own, sql, args);
   }
-  stop() { for (const reader of this.all.values()) reader.stop(); }
+  stop() { for (const reader of this.all.values()) reader.stop(); spares.stop(); }
 }
 
 let writing: Promise<unknown> = Promise.resolve();

@@ -309,6 +309,99 @@ test("shared: what an applet does to its copy is not seen by another applet", as
   assert.match(await look(), /Good/); assert.deepEqual(fs.readFileSync(at("data/odd.sqlite")), file);
 });
 
+/** An applet that says how often it was drawn. Every refresh draws it once. */
+const COUNTS = `let drawn = 0;\nexport default ({ db, rows }) => <><p>{rows[0].n}</p><i>{++drawn}</i><button onClick={() => db.run("UPDATE t SET n = n + 1")}>one</button><button onClick={async () => { for (let i = 0; i < 20; i++) await db.run("UPDATE t SET n = n + 1"); }}>twenty</button></>;`;
+async function counts(file) {
+  await data(file, "CREATE TABLE t (n INTEGER); INSERT INTO t VALUES (0)");
+  fs.writeFileSync(at("applets/E2ECount.md"), `# Purpose\nx\n# Manifest\n${F}json\n{ "files": { "db": { "type": "sqlite", "access": "write" } } }\n${F}\n${F}ts\nexport default async ({ db }) => ({ db, rows: await db.query("SELECT n FROM t") });\n${F}\n# Code\n${F}tsx\n${COUNTS}\n${F}\n`); await sees("applets/E2ECount.md");
+}
+const drawnIn = async (f) => Number(await f.locator("i").innerText());
+test("speed: a press shows at once", async () => {
+  await counts("data/press.sqlite"); const f = await show("Press", "component: E2ECount\ndb: data/press.sqlite"), took = [];
+  for (let i = 1; i <= 8; i++) {
+    await sleep(300);
+    took.push(await f.locator("#root").evaluate((root, n) => new Promise((yes) => {
+      const from = performance.now(), look = new MutationObserver(() => { if (root.querySelector("p")?.textContent === String(n)) { look.disconnect(); yes(performance.now() - from); } });
+      look.observe(root, { subtree: true, childList: true, characterData: true }); root.querySelector("button").click();
+    }), i));
+  }
+  // The best of them: a busy computer makes some slow, but a wait in the plugin makes all of them slow.
+  assert.ok(Math.min(...took) < 60, `${took.map(Math.round).join(", ")} ms`);
+});
+test("speed: one change draws each block once, and many in a row do not draw each time", async () => {
+  await counts("data/once.sqlite"); const body = "component: E2ECount\ndb: data/once.sqlite"; await show("Once", body); await open("E2E/Twice.md", `${block(body)}\n${block(body)}`); await until("two blocks", async () => (await boxes().count()) === 2);
+  const both = (await marked()).map(inside), all = async (n) => { for (const f of both) await f.locator("p").getByText(String(n), { exact: true }).waitFor(); }, drawn = () => Promise.all(both.map(drawnIn));
+  await all(0); await sleep(4000); let was = await drawn();
+  const since = async () => { await sleep(7000); const now = await drawn(), n = now.map((x, i) => x - was[i]); was = now; return n; };  // long enough for two checks of the file's time
+  await both[0].getByText("one", { exact: true }).click(); await all(1); assert.deepEqual(await since(), [1, 1], "after a press in the first block");
+  change("data/once.sqlite", "UPDATE t SET n = 50"); await all(50); assert.deepEqual(await since(), [1, 1], "after a change by another program");
+  await both[0].getByText("twenty").click(); await all(70); const [own] = await since(); assert.ok(own <= 8, `${own} times for 20 changes in a row`);
+});
+/** Follow the height of the first block each time its page loads: how long until it is set, and the lowest it was. */
+const heights = () => page.evaluate(() => new Promise((yes) => {
+  const box = [...document.querySelectorAll(".workspace-leaf.mod-active iframe.fenced-applet-frame")].find((b) => b.offsetHeight), place = box.parentElement, was = box.offsetHeight; let from = 0, set = 0, low = was;
+  const look = new MutationObserver(() => { const now = parseInt(box.style.height); if (now === 999) return; set ||= performance.now() - from; low = Math.min(low, now); }); look.observe(box, { attributes: true, attributeFilter: ["style"] });
+  box.addEventListener("load", () => { from = performance.now(); box.style.height = "999px"; /* to see it set again, also to the same height */ setTimeout(() => { look.disconnect(); yes({ was, set, low }); }, 800); }, { once: true });
+  box.remove(); place.append(box);  // as Obsidian does when it is scrolled away and back
+}));
+test("speed: a block opens without a wait, and does not shrink when it comes back", async () => {
+  await counts("data/open.sqlite"); await show("Open", "component: E2ECount\ndb: data/open.sqlite"); await fits();
+  const took = []; for (let i = 0; i < 6; i++) { const h = await heights(); took.push(h.set || Infinity); assert.equal(h.low, h.was, "it keeps its height"); }
+  assert.ok(Math.min(...took) < 45, `${took.map(Math.round).join(", ")} ms after its page loaded`);
+  // This one draws first and asks for its rows after that.
+  await applet("E2ELate", "read", `import { useEffect, useState } from "react";\nexport default ({ db }) => { const [rows, set] = useState(null); useEffect(() => { db.query("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c LIMIT 20) SELECT i FROM c").then(set); }, []); return rows ? rows.map((r) => <p key={r.i}>row {r.i}</p>) : <p>Loading</p>; };`);
+  const f = await show("Late", "component: E2ELate\ndb: data/open.sqlite"); await f.getByText("row 20", { exact: true }).waitFor(); await fits();
+  for (let i = 0; i < 4; i++) { const h = await heights(); assert.ok(h.was > 200 && h.low === h.was, `from ${h.was} px to ${h.low} px`); }
+});
+
+test("speed: a press after a rest is quick too", async () => {
+  await counts("data/rest.sqlite"); const f = await show("Rest", "component: E2ECount\ndb: data/rest.sqlite"), took = [];
+  for (let i = 1; i <= 3; i++) {
+    await sleep(32000);  // SQLite is stopped after 30 seconds
+    took.push(await f.locator("#root").evaluate((root, n) => new Promise((yes) => {
+      const from = performance.now(), look = new MutationObserver(() => { if (root.querySelector("p")?.textContent === String(n)) { look.disconnect(); yes(performance.now() - from); } });
+      look.observe(root, { subtree: true, childList: true, characterData: true }); root.querySelector("button").click();
+    }), i));
+  }
+  assert.ok(Math.min(...took) < 40, `${took.map(Math.round).join(", ")} ms`);
+});
+test("redraws: a change that is not about a block leaves it alone", async () => {
+  const edit = (note, from, to) => page.evaluate(([n, a, b]) => window.app.vault.process(window.app.vault.getFileByPath(n), (t) => t.replace(a, b)), [note, from, to]), same = (f) => f.locator("body").evaluate((b) => b.dataset.same === "yes");
+  await counts("data/alone.sqlite"); let f = await show("Alone", "component: E2ECount\ndb: data/alone.sqlite"); await f.locator("body").evaluate((b) => { b.dataset.same = "yes"; });
+  await edit("applets/E2ECount.md", "# Purpose\n", "# Purpose\nOther words.\n"); await sleep(1500); assert.ok(await same(f), "new words around the code do not start it anew");
+  await f.getByText("one", { exact: true }).click(); await f.locator("p").getByText("1", { exact: true }).waitFor(); change("data/alone.sqlite", "UPDATE t SET n = 70"); await f.locator("p").getByText("70", { exact: true }).waitFor(); assert.ok(await same(f), "and it still follows its file");
+  await edit("applets/E2ECount.md", ">one<", ">another<"); await boxes().first().locator("button.mod-cta").waitFor(); f = await allow(); await f.getByText("another", { exact: true }).waitFor();
+  // Blocks with an error
+  fs.writeFileSync(at("E2E/Unrelated.md"), "x"); await sees("E2E/Unrelated.md"); await open("E2E/Broken.md", `${block("component: E2ENowhere")}\n${block("component: E2ECount\ndb: data/not-yet.sqlite")}`);
+  await boxes().nth(1).locator("button.mod-cta").click(); await boxes().nth(1).getByText("No such file").waitFor();
+  await page.evaluate(() => { window.said = 0; for (const b of document.querySelectorAll(".workspace-leaf.mod-active .block-language-applet")) new MutationObserver(() => window.said++).observe(b, { childList: true }); });
+  for (let i = 0; i < 3; i++) { await edit("E2E/Unrelated.md", "x", `x${i}`); await sleep(500); } assert.equal(await page.evaluate(() => window.said), 0, "an edit elsewhere does not try them again");
+  change("data/not-yet.sqlite", "CREATE TABLE t (n INTEGER); INSERT INTO t VALUES (5)"); await inside(boxes().nth(1)).locator("p").getByText("5", { exact: true }).waitFor();
+  fs.writeFileSync(at("E2E/Unrelated.md"), `# Manifest\n${F}json\n{}\n${F}\n# Code\n${F}tsx\nexport default () => <i>found</i>;\n${F}\n`); fs.renameSync(at("E2E/Unrelated.md"), at("E2E/E2ENowhere.md")); await (await allow(boxes().first())).getByText("found").waitFor();
+});
+/** What a sync program does to a file: the whole file arrives, with the time it was changed on the other computer. */
+function arrive(file, n, ago, how = "replace") { change(file, `UPDATE t SET n = ${n}`, how); const t = Date.now() / 1000 - ago; fs.utimesSync(at(file), t, t); }
+test("sync: a file that comes from another computer is followed, whatever its time says", async () => {
+  await counts("data/sync.sqlite"); const f = await show("Sync", "component: E2ECount\ndb: data/sync.sqlite"), is = (n) => f.locator("p").getByText(String(n), { exact: true }).waitFor();
+  arrive("data/sync.sqlite", 11, 3600); await is(11); arrive("data/sync.sqlite", 12, 7200, "place"); await is(12);  // older than what was there
+  arrive("data/sync.sqlite", 13, -600); await is(13); arrive("data/sync.sqlite", 14, -600); await is(14);  // the other clock is ahead
+  await f.getByText("one", { exact: true }).click(); await is(15); assert.equal(rows("data/sync.sqlite", "SELECT n FROM t")[0].n, 15);  // a press starts from what came
+  // It is away for a while, and then half of it is there
+  const whole = fs.readFileSync(at("data/sync.sqlite")); fs.rmSync(at("data/sync.sqlite")); await sleep(5000); await is(15); assert.equal(await boxes().first().locator(".fenced-applet-error").count(), 0, "it keeps what it shows");
+  fs.writeFileSync(at("data/sync.sqlite"), whole.subarray(0, 5000)); await sleep(2500); fs.writeFileSync(at("data/sync.sqlite"), whole); await is(15); arrive("data/sync.sqlite", 16, 60); await is(16);
+  // Many versions, one after another, while someone presses
+  for (let i = 0; i < 25; i++) { arrive("data/sync.sqlite", 100 + i, 1000 - i); if (i % 5 === 2) await f.getByText("one", { exact: true }).click(); await sleep(60 + (i * 37) % 150); }
+  await sleep(1500); await is(rows("data/sync.sqlite", "SELECT n FROM t")[0].n); assert.equal(await boxes().first().locator(".fenced-applet-error").count(), 0);
+  arrive("data/sync.sqlite", 500, 9000); await is(500); await f.getByText("one", { exact: true }).click(); await is(501); assert.equal(rows("data/sync.sqlite", "PRAGMA integrity_check")[0].integrity_check, "ok");
+});
+test("sync: a note that comes from another computer is followed", async () => {
+  fs.writeFileSync(at("E2E/Synced.md"), "---\nn: 1\n---\nfirst"); await sees("E2E/Synced.md");
+  fs.writeFileSync(at("applets/E2ENote.md"), `# Manifest\n${F}json\n{ "files": { "note": { "type": "md", "access": "write" } } }\n${F}\n# Code\n${F}tsx\nexport default ({ note }) => <><p>{note.properties.n}</p><button onClick={() => note.set({ n: note.properties.n + 1 })}>one</button></>;\n${F}\n`); await sees("applets/E2ENote.md");
+  const f = await show("SyncNote", "component: E2ENote\nnote: E2E/Synced.md"), is = (n) => f.locator("p").getByText(String(n), { exact: true }).waitFor(); await is(1);
+  for (const [n, ago] of [[2, 3600], [3, 7200], [4, -600], [5, 60]]) { fs.writeFileSync(at("E2E/Synced.md.tmp"), `---\nn: ${n}\n---\nfirst`); fs.renameSync(at("E2E/Synced.md.tmp"), at("E2E/Synced.md")); const t = Date.now() / 1000 - ago; fs.utimesSync(at("E2E/Synced.md"), t, t); await is(n); }
+  await f.getByText("one", { exact: true }).click(); await is(6); assert.match(fs.readFileSync(at("E2E/Synced.md"), "utf8"), /n: 6\n---\nfirst/);
+});
+
 fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(user, { recursive: true }); fs.cpSync(path.join(here, "example/vault"), vault, { recursive: true });
 fs.writeFileSync(path.join(user, "obsidian.json"), JSON.stringify({ vaults: { e2e0000000000001: { path: vault, ts: Date.now(), open: true } }, updateDisabled: true }));
 const results = []; let failed = 0;

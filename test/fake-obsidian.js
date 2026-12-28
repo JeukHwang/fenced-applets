@@ -1,7 +1,7 @@
 // Enough of Obsidian, inside a page, to run main.js. Paths are kept decomposed (NFD), as macOS may do.
 window.fake = (files, code) => {
   const disk = new Map(), listeners = [], store = {}, folders = new Set();
-  const put = (path, data) => { const k = path.normalize("NFD"), f = disk.get(k) ?? { path: k, extension: k.split(".").pop() }; f.data = data; f.mtime = Date.now() + Math.random(); disk.set(k, f); return f; };
+  const put = (path, data) => { const k = path.normalize("NFD"), f = disk.get(k) ?? { path: k, extension: k.split(".").pop(), get stat() { return { mtime: this.mtime, size: size(this.data) }; } }; f.data = data; f.mtime = Date.now() + Math.random(); disk.set(k, f); return f; };
   const get = (path) => disk.get(path.normalize("NFD")), change = (f, data) => { put(f.path, data); emit("modify", f); };
   const emit = (name, f) => listeners.filter((l) => l.name === name).forEach((l) => l.fn(f));
   const size = (d) => (typeof d === "string" ? d.length : d.byteLength), visible = (f) => !f.path.startsWith(".") && !/-(wal|journal)$/.test(f.path);

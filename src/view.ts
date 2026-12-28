@@ -1,7 +1,7 @@
 // One `applet` block on screen: ask, open the sandbox, and answer its requests.
 import { MarkdownRenderChild, parseYaml } from "obsidian";
 import { keyOf } from "./approvals.ts";
-import { compile, type Component } from "./compile.ts";
+import { compile, nameOf, type Component } from "./compile.ts";
 import { find, openElsewhere, OwnSql, prepareFile, readMarkdown, run, setProperties, writeMarkdown } from "./files.ts";
 import type { Look, NoteFile, Start, ToFrame, ToHost } from "./frame.tsx";
 import type FencedApplets from "./main.ts";
@@ -9,7 +9,7 @@ import { bind, judge } from "./note.ts";
 import { sandbox, variablesIn } from "./sandbox.ts";
 
 type Bound = { component: Component; paths: Record<string, string>; options: Record<string, unknown>; key: string };
-const MOST_WAITING = 200, TALLEST = 20_000, CHECK_MS = 3000;
+const MOST_WAITING = 200, TALLEST = 20_000, CHECK_MS = 3000, PAUSE_MS = 100;
 
 function later(ms: number, job: () => unknown) {
   let timer = 0;
@@ -25,31 +25,49 @@ export class AppletView extends MarkdownRenderChild {
   /** What this block would run, whether it is running or still asking. */
   key = "";
   private used = new Set<string>();
+  /** Names of the files this block needs, found or not. */
+  private sought = new Set<string>();
+  /** What is on screen: the code, the files and the options. */
+  private running = "";
   constructor(el: HTMLElement, private plugin: FencedApplets, private text: string) { super(el); }
 
   onload() {
-    const redraw = later(200, () => this.draw());
-    // After an error, any change may be the fix: a corrected note, or the missing file.
-    const seen = (f: { path: string }) => { if (this.failed || this.used.has(f.path.normalize("NFC"))) redraw(); };
-    this.registerEvent(this.app.vault.on("modify", seen));
-    this.registerEvent(this.app.vault.on("create", seen));
+    const redraw = later(200, () => this.codeChanged());
+    // After an error, the fix may be a corrected note, or the missing file, wherever it is put.
+    const seen = (path: string) => { if (this.used.has(path.normalize("NFC")) || (this.failed && this.sought.has(nameOf(path)))) redraw(); };
+    const { vault } = this.app;
+    this.registerEvent(vault.on("modify", (f) => seen(f.path)));
+    this.registerEvent(vault.on("create", (f) => seen(f.path)));
+    this.registerEvent(vault.on("rename", (f, old) => { seen(f.path); seen(old); }));
     this.register(redraw.stop);
     this.plugin.views.add(this);
     void this.draw();
   }
   onunload() { this.plugin.views.delete(this); this.turn = -1; this.close(); }
   private get app() { return this.plugin.app; }
-  private clear() { this.close(); this.close = this.recheck = () => {}; this.containerEl.empty(); }
+  private clear() { this.close(); this.close = this.recheck = () => {}; this.running = ""; this.containerEl.empty(); }
   private say(text: string) { this.clear(); this.failed = true; this.containerEl.createEl("p", { text, cls: "fenced-applet-error" }); }
+
+  private async bound(used: Set<string>, sought: Set<string>): Promise<Bound> {
+    const { component: named, ...given } = (parseYaml(this.text) ?? {}) as Record<string, unknown>;
+    const name = typeof named === "number" ? String(named) : named;
+    if (typeof name !== "string" || !name) throw new Error("Write component: and the name of a note");
+    const component = await compile(this.app, name, used, sought), { paths, options } = bind(component.manifest, given);
+    for (const path of Object.values(paths)) sought.add(nameOf(path));
+    return { component, paths, options, key: await keyOf(component, paths, options) };
+  }
+  /** A note of this applet was changed. If only words around the code were, what is on screen goes on: starting anew would lose what was typed in it. */
+  private async codeChanged() {
+    const { running } = this;
+    if (running) try { if (JSON.stringify(await this.bound(new Set(), new Set())) === running && this.running === running) return; } catch { /* draw() says what is wrong */ }
+    if (this.turn !== -1) void this.draw();
+  }
 
   async draw() {
     const mine = ++this.turn, { approvals } = this.plugin;
+    this.running = "";
     try {
-      const { component: named, ...given } = (parseYaml(this.text) ?? {}) as Record<string, unknown>;
-      const name = typeof named === "number" ? String(named) : named;
-      if (typeof name !== "string" || !name) throw new Error("Write component: and the name of a note");
-      const component = await compile(this.app, name, (this.used = new Set())), { paths, options } = bind(component.manifest, given);
-      const bound = { component, paths, options, key: await keyOf(component, paths, options) };
+      const bound = await this.bound((this.used = new Set()), (this.sought = new Set()));
       if (mine !== this.turn) return;
       this.failed = false;
       this.key = bound.key;
@@ -84,8 +102,8 @@ export class AppletView extends MarkdownRenderChild {
     return { dark, vars: `#root{color-scheme:${dark ? "dark" : "light"}}:root{${values}}body{font:${s.fontSize}/${s.lineHeight} ${s.fontFamily};color:${s.color}}` };
   }
 
-  private async show({ component: c, paths, options, key }: Bound, mine: number) {
-    const { app, plugin } = this, { approvals, copies, readers } = plugin, { files } = c.manifest, names = Object.keys(files), sql = new OwnSql(), undo: (() => void)[] = [() => sql.close()];
+  private async show(bound: Bound, mine: number) {
+    const { component: c, paths, options, key } = bound, { app, plugin } = this, { approvals, copies, readers } = plugin, { files } = c.manifest, names = Object.keys(files), sql = new OwnSql(names.some((n) => files[n].access === "write")), undo: (() => void)[] = [() => sql.close()];
     const close = () => undo.splice(0).forEach((f) => f());
     try {
       for (const name of names) await prepareFile(app, sql, paths[name], files[name]);
@@ -98,6 +116,7 @@ export class AppletView extends MarkdownRenderChild {
       if (mine !== this.turn) return close();
       this.clear();
       this.close = close;
+      this.running = JSON.stringify(bound);
 
       let port: MessagePort | null = null;
       const tell = (m: ToFrame) => port?.postMessage(m);
@@ -113,7 +132,12 @@ export class AppletView extends MarkdownRenderChild {
             : r.op === "run" ? await run(app, sql, copies, path, r.sql, r.values)
             : r.op === "write" ? await writeMarkdown(app, path, r.text, r.seen)
             : await setProperties(app, path, r.props);
-          if (r.op !== "query") { written.set(path, await savedAt(path)); wrote = true; look(); }
+          if (r.op !== "query") {
+            shown.set(path, await stamp(path)); wrote = true;
+            // Show it now. An applet that writes many times in a row is drawn once, after the last.
+            const inARow = Date.now() - lastWrite < PAUSE_MS; lastWrite = Date.now();
+            if (inARow) look(); else void lookNow();
+          }
           to.postMessage({ id, value } satisfies ToFrame);
         } catch (e) { to.postMessage({ id, error: (e as Error).message } satisfies ToFrame); } finally { waiting--; }
       };
@@ -138,19 +162,33 @@ export class AppletView extends MarkdownRenderChild {
       };
 
       // What this applet writes is shown at once. What anything else writes is shown at once, or after a press of Reload.
-      const watched = Object.values(paths), changed = new Set<string>(), written = new Map<string, number | undefined>();
-      let wrote = false;
-      const savedAt = async (path: string) => { const file = find(app, path); return file ? (await app.vault.adapter.stat(file.path))?.mtime : undefined; };
+      const watched = Object.values(paths), databases = names.filter((n) => files[n].type === "sqlite").map((n) => paths[n]), changed = new Set<string>();
+      /** The state of each file that is on screen, or being drawn. Word of a change often comes twice, from Obsidian and from the check below. */
+      const shown = new Map<string, string | undefined>();
+      let wrote = false, lastWrite = 0, reloads = 0;
+      // For a note, the time Obsidian knows: its text comes from Obsidian too, and may be older than the disk.
+      const stat = async (path: string) => { const file = find(app, path); return file && (databases.includes(path) ? await app.vault.adapter.stat(file.path) : file.stat); };
+      const stamp = async (path: string) => { const at = await stat(path); return at ? `${at.mtime}|${at.size}` : undefined; };
       const bar = createDiv({ cls: "fenced-applet-changed" }), what = bar.createSpan();
       bar.createEl("button", { text: "Reload" }).onclick = () => void reload();
       const reload = async () => {
+        const mine = ++reloads;
         changed.clear(); wrote = false; bar.remove();
-        try { tell({ notes: (notes = await readNotes()) }); } catch (e) { this.say((e as Error).message); }
+        try {
+          for (const path of watched) {
+            const at = await stat(path), now = at ? `${at.mtime}|${at.size}` : undefined;
+            if (now === shown.get(path)) continue;
+            // A second change within one tick of the file's clock would look the same, so do not rely on a time that is this new. Some disks count in whole seconds.
+            if (at && Math.abs(Date.now() - at.mtime) > (at.mtime % 1000 ? 50 : 2000)) shown.set(path, now); else shown.delete(path);
+          }
+          const read = await readNotes();
+          if (mine === reloads) tell({ notes: (notes = read) });
+        } catch (e) { if (mine === reloads) this.say((e as Error).message); }
       };
-      const look = later(100, async () => {
+      const lookNow = async () => {
         for (const path of changed) {
-          const at = await savedAt(path);
-          if (at !== undefined && at === written.get(path)) changed.delete(path);
+          const at = await stamp(path);
+          if (at !== undefined && at === shown.get(path)) changed.delete(path);
           else if (at === undefined || (await openElsewhere(app, path))) return again();  // being replaced, or half written: keep what is shown until it is done
         }
         if (mine !== this.turn) return;
@@ -158,16 +196,16 @@ export class AppletView extends MarkdownRenderChild {
         if (!changed.size) return;
         what.textContent = `${[...changed].join(", ")} changed.`;
         this.containerEl.prepend(bar);
-      });
+      };
+      const look = later(PAUSE_MS, lookNow);
       const again = later(1000, look);
       const onFile = (f: { path: string }) => { const path = f.path.normalize("NFC").replace(/-(wal|journal)$/, ""); if (watched.includes(path)) { changed.add(path); look(); } };
       const { vault } = app, events = [vault.on("modify", onFile), vault.on("create", onFile), vault.on("delete", onFile), vault.on("rename", onFile)];  // some programs replace the file instead of changing it
       this.recheck = look;
       // A mounted cloud folder may not report a change made on another computer, so also ask for the databases' times while the block is on screen.
-      const databases = names.filter((n) => files[n].type === "sqlite").map((n) => paths[n]), times = new Map<string, number | undefined>();
-      for (const path of databases) times.set(path, await savedAt(path));
+      for (const path of databases) shown.set(path, await stamp(path));
       const check = window.setInterval(() => {
-        if (box.isConnected && !box.ownerDocument.hidden) for (const path of databases) void savedAt(path).then((at) => { if (at !== undefined && at !== times.get(path)) { times.set(path, at); changed.add(path); look(); } });
+        if (box.isConnected && !box.ownerDocument.hidden) for (const path of databases) void stamp(path).then((at) => { if (at !== undefined && at !== shown.get(path) && !changed.has(path)) { changed.add(path); look(); } });
       }, CHECK_MS);
       undo.push(() => window.clearInterval(check));
       if (mine !== this.turn) return close();

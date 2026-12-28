@@ -1,6 +1,7 @@
 // Runs inside the sandbox. It talks to the plugin through one port, turns the files into params, and draws the applet.
 import * as React from "react";
 import * as jsx from "react/jsx-runtime";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
 export type Look = { vars: string; dark: boolean };
@@ -82,8 +83,10 @@ function start(data: Start, port: MessagePort) {
       view = <Catch><View {...params} /></Catch>;
     } catch (error) { view = <Problem error={error} />; }
     if (mine !== turn) return;
-    app.render(view);
-    window.setTimeout(() => tell({ is: "drawn" }), 50);
+    flushSync(() => app.render(view));
+    measure();
+    // An applet that asks for its rows only now is about to grow. Wait a moment, or a block that is scrolled back to would shrink and grow again.
+    if (waiting.size) window.setTimeout(() => tell({ is: "drawn" }), 50); else tell({ is: "drawn" });
   }
 
   port.onmessage = ({ data: m }: MessageEvent<ToFrame>) => {
